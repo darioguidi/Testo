@@ -22,10 +22,9 @@ struct aBuffer {
 	int len;
 };
 
-
+#define TESTO_VERSION "0.0.1"
 #define CTRL_KEY(k) ((k) & 0x1f)
 #define ABUFFER_INIT {NULL, 0} // construtor for aBuffer type
-
 
 /*
  * Esegueuna append sul contenuto della struct aBuffer (append buffer)
@@ -44,34 +43,11 @@ void aBufferAppend(struct aBuffer *ab, const char *s, int len) {
 	ab->len += len; 
 }
 
-
 /*
  * Esegue una free() della struct aBuffer (append buffer)
  */
 void aBufferFree(struct aBuffer *ab) {
 	free(ab->buffer);
-}
-
-
-/*
- * Calcola le dimensioni della finestra da terminale
- * IOCTL = Input Output Control
- * request al kernel TIOCTRLWINS = Terminal Input Output Control Window Size 
- */
-int getWindowSize(int *cols, int *rows) {
-	
-	// Contenene dimensioni terminale
-	struct winsize ws;
-
-	if ( (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) || (ws.ws_col == 0) ) {
-    	if (write(STDOUT_FILENO, "\x1b[999C\x1b[999B", 12) != 12) return -1;
-		return getCursorPosition(rows, cols);
-	} else {
-		// Salvatagio dimensioni terminale in struct globale
-		*cols = ws.ws_col;
-		*rows = ws.ws_row;
-		return 0;
-	}
 }
 
 
@@ -98,6 +74,27 @@ int getCursorPosition(int *rows, int *cols) {
   return 0;
 }
 
+/*
+ * Calcola le dimensioni della finestra da terminale
+ * IOCTL = Input Output Control
+ * request al kernel TIOCTRLWINS = Terminal Input Output Control Window Size 
+ */
+int getWindowSize(int *cols, int *rows) {
+	
+	// Contenene dimensioni terminale
+	struct winsize ws;
+
+	if ( (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) || (ws.ws_col == 0) ) {
+    	if (write(STDOUT_FILENO, "\x1b[999C\x1b[999B", 12) != 12) return -1;
+		int pos = getCursorPosition(rows, cols);
+		return pos;
+	} else {
+		// Salvatagio dimensioni terminale in struct globale
+		*cols = ws.ws_col;
+		*rows = ws.ws_row;
+		return 0;
+	}
+}
 
 /*
 * Init programma
@@ -120,8 +117,22 @@ void drawRow(struct aBuffer *ab) {
 		// Bug Fix: Arrivati all'ultima riga di terminale
 		// pur di scrivere "\r\n" il programma crea una blank line di troppo
 		
-		aBufferAppend(ab, "~", 1);
+		// aggiunto messaggio di benvenuto
+		if (y == E.screenrows / 3) {
+			char welcome[80];
+			int welcomelen = snprintf(welcome, sizeof(welcome), "TESTO - dario954 text editor --- version %s", TESTO_VERSION);
 
+			if (welcomelen > E.screencols) {
+				welcomelen = E.screencols;
+			}
+
+			aBufferAppend(ab, welcome, welcomelen);
+
+		} else {
+			aBufferAppend(ab, "~", 1);
+		}
+		
+		aBufferAppend(ab, "\x1b[K", 3);
 		if (y < E.screenrows - 1) {
 			aBufferAppend(ab, "\r\n", 2);
 		}
@@ -139,12 +150,15 @@ void refreshScreen() {
 
 	struct aBuffer ab = ABUFFER_INIT;
 
-	aBufferAppend(&ab, "\x1b[2J", 4);
+	aBufferAppend(&ab, "\x1b[?25l", 6);
 	aBufferAppend(&ab, "\x1b[H", 3);
 
 	drawRow(&ab);
 	
 	aBufferAppend(&ab, "\x1b[H", 3);
+	aBufferAppend(&ab, "\x1b[?25h", 6);
+
+	write(STDOUT_FILENO, ab.buffer, ab.len);
 	aBufferFree(&ab);
 }
 

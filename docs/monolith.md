@@ -282,6 +282,21 @@ void aBufferAppend(struct aBuffer *ab, const char *s, int len) {
 }
 ```
 
+### What is the function `memcpy()` 
+In questa funzione vediamo essere usata una funzione di libreria chiamata `memcpy` che ha come scopo quello di copia il contenuto in byte, da una osizione di memoria all'altra. Di seuito la definizione della funzione:
+``` c
+void *memcpy(void *dest_str, const void * src_str, size_t n)
+``` 
+- dest_str = il puntatore che identifica l'array dove verranno salvati i dati
+- src_str = il puntatore che identifica l'array da cui verrano presi i dati
+- n = numero di bytes da copiare
+
+## Welcome Message
+Abbiamo aggiunto alla funzione `drawTilde()` la possibilità di stampare anche un messaggio di benvenuto (welcome message). 
+Per farlo ho realizzato
+ 
+
+
 
 
 
