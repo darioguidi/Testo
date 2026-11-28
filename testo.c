@@ -9,6 +9,8 @@
 
 // Stato originale del terminale: struct configurazione, dimensioni
 struct editorConfig {
+	int xc;
+	int yc;
 	int screencols;
 	int screenrows;
 	struct termios origin_raw;
@@ -25,30 +27,6 @@ struct aBuffer {
 #define TESTO_VERSION "0.0.1"
 #define CTRL_KEY(k) ((k) & 0x1f)
 #define ABUFFER_INIT {NULL, 0} // construtor for aBuffer type
-
-/*
- * Esegueuna append sul contenuto della struct aBuffer (append buffer)
- */
-void aBufferAppend(struct aBuffer *ab, const char *s, int len) {
-
-	char *new = realloc(ab->buffer, ab->len + len);
-
-	if (new == NULL) {
-		return;
-	} 
-
-	// Copiamo il contenuto di s in new
-	memcpy(&new[ab->len], s, len);
-	ab->buffer = new;
-	ab->len += len; 
-}
-
-/*
- * Esegue una free() della struct aBuffer (append buffer)
- */
-void aBufferFree(struct aBuffer *ab) {
-	free(ab->buffer);
-}
 
 
 /*
@@ -101,8 +79,36 @@ int getWindowSize(int *cols, int *rows) {
 * Calcolo dimensioni finestra terminale in proprietà globali
 */
 void initEditor() {
+	// Cursor position
+	E.xc = 0;
+	E.yc = 0;
+
 	// Calcolo dimensioni finestra terminale in proprietà globali
 	getWindowSize(&E.screencols, &E.screenrows);
+}
+
+/*
+ * Esegueuna append sul contenuto della struct aBuffer (append buffer)
+ */
+void aBufferAppend(struct aBuffer *ab, const char *s, int len) {
+
+	char *new = realloc(ab->buffer, ab->len + len);
+
+	if (new == NULL) {
+		return;
+	} 
+
+	// Copiamo il contenuto di s in new
+	memcpy(&new[ab->len], s, len);
+	ab->buffer = new;
+	ab->len += len; 
+}
+
+/*
+ * Esegue una free() della struct aBuffer (append buffer)
+ */
+void aBufferFree(struct aBuffer *ab) {
+	free(ab->buffer);
 }
 
 
@@ -118,13 +124,24 @@ void drawRow(struct aBuffer *ab) {
 		// pur di scrivere "\r\n" il programma crea una blank line di troppo
 		
 		// aggiunto messaggio di benvenuto
-		if (y == E.screenrows / 3) {
+		if (y == E.screenrows / 10) {
 			char welcome[80];
+			
+			// Print
 			int welcomelen = snprintf(welcome, sizeof(welcome), "TESTO - dario954 text editor --- version %s", TESTO_VERSION);
 
 			if (welcomelen > E.screencols) {
 				welcomelen = E.screencols;
 			}
+
+			// Center it
+			int padding = (E.screencols - welcomelen) / 2;
+			if (padding) {
+				aBufferAppend(ab, "~", 1);
+				padding--;
+			}
+			while (padding--) aBufferAppend(ab, " ", 1);
+
 
 			aBufferAppend(ab, welcome, welcomelen);
 

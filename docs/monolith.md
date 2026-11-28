@@ -293,9 +293,24 @@ void *memcpy(void *dest_str, const void * src_str, size_t n)
 
 ## Welcome Message
 Abbiamo aggiunto alla funzione `drawTilde()` la possibilità di stampare anche un messaggio di benvenuto (welcome message). 
-Per farlo ho realizzato
- 
+Per farlo ho allocato uno pazio di memoria per salvare questo messaggio:
+``` c
+char welcome[80];
+```
 
+Dopo di che ho recuperato la lunghezza effettiva diquesto messaggio, utilizzando la funzione `snprintf()`:
+``` c
+int welcomelen = snprintf(welcome, sizeof(welcome), "TESTO - dario954 text editor --- version %s", TESTO_VERSION);
+```
+
+### What is the functon `snprintf()`
+Si tratta di una funzione della libreria `<stdio.h>` la quale serve per stampare una specifica stringa fino ad una data lunghezza. La definizione è la seguente:
+
+```c
+int snprintf ( char * s, size_t n, const char * format, ... );
+```
+- `s` : Puntatore a dove è salvato il contenuto della stringa
+- `n` : 
 
 
 
