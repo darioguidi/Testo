@@ -249,3 +249,40 @@ Il problema che emerge è quello per cui, seppur fighissima, la funzione `ioctl(
 
 ## Last Line Bug
 Il bug che introdotto riguarda la scrittura dei tilde in terminale. Il ciclo opera sull'intero ammontare di righe disponibili. Una volt arrivati all'ultima riga, quello che viene stampato rimane sempre `~\r\n`, dunque pur di eseguire tutti i comandi, il programma creava una new blank line di troppo. Ora questa fa eccezione.
+
+## Append buffer
+Creiamo un Append Buffer per evitare di fare un numero spopositato di `write()` ad ogni refresh della finestra: questo potrebbe causare un effetto strano dovuto alle pause tra l'esecuzione di queste. Creiamo una unica grande `write()`. Per farlo salviamo tutto ciò che è necessario scrivere in una unica `write()`. In particolare torna utile per le write fatte per i tilde:
+
+``` c 
+struct aBuffer {
+	char *buffer;
+	int len;
+};
+```
+
+Definiziamo anche un append buffer da usare di default che sarà vuoto:
+``` c
+#define ABUFFER_INIT {NULL, 0}
+```
+
+Realiziamo poi la funzione in grado di riempire il contenuto del nostro buffer.
+``` c
+void aBufferAppend(struct aBuffer *ab, const char *s, int len) {
+
+	char *new = realloc(ab->buffer, ab->len + len);
+
+	if (new == NULL) {
+		return;
+	} 
+
+	// Copiamo il contenuto di s in new
+	memcpy(&new[ab->len], s, len);
+	ab->buffer = new;
+	ab->len += len; 
+}
+```
+
+
+
+
+
