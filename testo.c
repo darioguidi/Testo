@@ -7,31 +7,49 @@
 #include <sys/ioctl.h>
 #include <string.h>
 
-// Stato originale del terminale
+// Stato originale del terminale: struct configurazione, dimensioni
 struct editorConfig {
 	int screencols;
 	int screenrows;
 	struct termios origin_raw;
-}
+};
+
 struct editorConfig E;
 
 // Append Buffer
 struct aBuffer {
 	char *buffer;
 	int len;
-}
+};
 
 
 #define CTRL_KEY(k) ((k) & 0x1f)
-#define ABUFFER_INIT {NULL, 0}
+#define ABUFFER_INIT {NULL, 0} // construtor for aBuffer type
 
+
+/*
+ * Esegueuna append sul contenuto della struct aBuffer (append buffer)
+ */
 void aBufferAppend(struct aBuffer *ab, const char *s, int len) {
 
-	char *new = realloc( ab->)
+	char *new = realloc(ab->buffer, ab->len + len);
+
+	if (new == NULL) {
+		return;
+	} 
+
+	// Copiamo il contenuto di s in new
+	memcpy(&new[ab->len], s, len);
+	ab->buffer = new;
+	ab->len += len; 
 }
 
-void aBufferFree() {
 
+/*
+ * Esegue una free() della struct aBuffer (append buffer)
+ */
+void aBufferFree(struct aBuffer *ab) {
+	free(ab->buffer);
 }
 
 
@@ -41,12 +59,15 @@ void aBufferFree() {
  * request al kernel TIOCTRLWINS = Terminal Input Output Control Window Size 
  */
 int getWindowSize(int *cols, int *rows) {
+	
+	// Contenene dimensioni terminale
 	struct winsize ws;
 
 	if ( (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) || (ws.ws_col == 0) ) {
     	if (write(STDOUT_FILENO, "\x1b[999C\x1b[999B", 12) != 12) return -1;
 		return getCursorPosition(rows, cols);
 	} else {
+		// Salvatagio dimensioni terminale in struct globale
 		*cols = ws.ws_col;
 		*rows = ws.ws_row;
 		return 0;
@@ -54,7 +75,9 @@ int getWindowSize(int *cols, int *rows) {
 }
 
 
-/**/
+/*
+ * Calcolo dimensioni del terminale utilizzando il cursore. 
+ */
 int getCursorPosition(int *rows, int *cols) {
   char buf[32];
   unsigned int i = 0;
@@ -91,15 +114,16 @@ void initEditor() {
 * Per farlo utilizza la funzione write() direttamente sullo standard di output (terminale)
 * Il numero esatto di scrittura e determinato dalla macro LENGHT_COLUMN_TILDE
 */
-void drawRow() {
-	for (int y=0; y < E.screenrows; y++) {
+void drawRow(struct aBuffer *ab) {
 
+	for (int y=0; y < E.screenrows; y++) {
 		// Bug Fix: Arrivati all'ultima riga di terminale
 		// pur di scrivere "\r\n" il programma crea una blank line di troppo
-		write(STDOUT_FILENO, "~", 1);
+		
+		aBufferAppend(ab, "~", 1);
 
-		if (y < E.screen_rows - 1) {
-			write(STDOUT_FILENO, "\r\n", 2);
+		if (y < E.screenrows - 1) {
+			aBufferAppend(ab, "\r\n", 2);
 		}
 	}
 }
@@ -112,29 +136,76 @@ void drawRow() {
 * riposiziona il cursore affianco il primo tilde
 */
 void refreshScreen() {
-	write(STDOUT_FILENO, "\x1b[2J", 4);
-	write(STDOUT_FILENO, "\x1b[H", 3);
 
-	drawRow();
+	struct aBuffer ab = ABUFFER_INIT;
 
-	write(STDOUT_FILENO, "\x1b[H", 3);
+	aBufferAppend(&ab, "\x1b[2J", 4);
+	aBufferAppend(&ab, "\x1b[H", 3);
+
+	drawRow(&ab);
+	
+	aBufferAppend(&ab, "\x1b[H", 3);
+	aBufferFree(&ab);
 }
 
 
 /*
-* In caso di qualsiasi errore si chiama questa funzione
-* esegue refresh dello screen chiama la exit(), il programma viene interrotto
-*/
+ * In caso di qualsiasi errore si chiama questa funzione
+ * esegue refresh dello screen e chiama la exit(1) cioè con errore, il programma viene interrotto
+ */
 void die(const char *s) {
 	refreshScreen();
 	perror(s);
 	exit(1);
 }
 
+/*
+ * Disattiva la Raw Mode
+ * con tcsetattr ristabilisce la configurazione del I/O standard
+ */
+void disableRawMode() {
+  
+	// Set configurazione flag originale
+	if(tcsetattr(STDIN_FILENO, TCSAFLUSH, &E.origin_raw) == -1) {
+		die("tcsetattr");
+	}
+}
+
 
 /*
-* Lettura di un char
+* Attiva la Raw Mode
+* salva nello stack delle funzioni atexit la possibilià di disattivazione 
 */
+void enableRawMode() {
+
+	// Get configurazione originale nella struct globale
+	if (tcgetattr(STDIN_FILENO, &E.origin_raw) == -1) {
+		die("tcgetattr");
+	}
+
+	// Salvataggio funzione atexit
+    atexit(disableRawMode);
+
+	// Attivazione della raw mode
+    struct termios raw = E.origin_raw;
+
+    raw.c_iflag &= ~(BRKINT | ICRNL | INPCK | ISTRIP | IXON);
+	raw.c_oflag &= ~(OPOST);
+	raw.c_cflag |= (CS8);
+	raw.c_lflag &= ~(ECHO | ICANON | IEXTEN | ISIG);
+	raw.c_cc[VMIN] = 0;
+	raw.c_cc[VTIME] = 1;
+
+	// Set della nuova configurazone su struct globale
+	if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == -1) {
+		die("tcsetattr");
+	}
+}
+
+
+/*
+ * La funzione leggere un char
+ */
 char readKey() {
 	int nread;
 	char c = '\0';
@@ -149,29 +220,40 @@ char readKey() {
 
 
 /*
-* Lettura di un char e process delle special key
-* usando macro CTRL_KEY
-*/
+ * Lettura di un char e process delle special key
+ */
 void processReadKey() {
+
+	// lettura del char
 	char c = readKey();
 
+
+	// process
 	switch (c) {
 
-		// quit program
+		// process: quit program
 		case CTRL_KEY('q'):
 			write(STDOUT_FILENO, "\x1b[2J", 4);
 			write(STDOUT_FILENO, "\x1b[H", 3);
+			
+			// chiusare senza errori
 			exit(0);
 			break;
 	}
 }
 
-
+/*
+ * Main
+ */
 int main() {
 
+	// Attivazione della Raw Mode
     enableRawMode();
-	initEditor();
 
+	// Azioni eseguite al'avvio
+	// 1. Calcolo dimensioni finestra terminale
+	initEditor();
+	
     while (1) {
 		refreshScreen();
 		processReadKey();
