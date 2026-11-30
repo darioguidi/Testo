@@ -9,7 +9,6 @@
 
 // Stato originale del terminale: struct configurazione, dimensioni
 struct editorConfig {
-
 	int cx;
 	int cy;
 
@@ -17,8 +16,14 @@ struct editorConfig {
 	int screenrows;
 	struct termios origin_raw;
 };
-
 struct editorConfig E;
+
+enum editorKey {
+	ARROW_LEFT = 1000,
+	ARROW_RIGHT,
+	ARROW_UP,
+	ARROW_DOWN,
+};
 
 // Append Buffer
 struct aBuffer {
@@ -29,6 +34,19 @@ struct aBuffer {
 #define TESTO_VERSION "0.0.1"
 #define CTRL_KEY(k) ((k) & 0x1f)
 #define ABUFFER_INIT {NULL, 0} // construtor for aBuffer type
+
+/*
+ * In caso di qualsiasi errore si chiama questa funzione
+ * esegue refresh dello screen e chiama la exit(1) cioè con errore, il programma viene interrotto
+ */
+void die(const char *s) {
+	// Pulizia schermo e cursore a inizio schermo
+	write(STDOUT_FILENO, "\x1b[2J", 4);
+	write(STDOUT_FILENO, "\x1b[H", 3);
+
+	perror(s);
+	exit(1);
+}
 
 
 /*
@@ -86,7 +104,9 @@ void initEditor() {
 	E.cy = 0;
 
 	// Calcolo dimensioni finestra terminale in proprietà globali
-	getWindowSize(&E.screencols, &E.screenrows);
+	if (getWindowSize(&E.screencols, &E.screenrows) == -1) {
+		die("getWindowSize");
+	}
 }
 
 /*
@@ -169,32 +189,22 @@ void refreshScreen() {
 
 	struct aBuffer ab = ABUFFER_INIT;
 
-	aBufferAppend(&ab, "\x1b[?25l", 6);
-	aBufferAppend(&ab, "\x1b[H", 3);
+	aBufferAppend(&ab, "\x1b[?25l", 6); // nasconde il cursore
+	aBufferAppend(&ab, "\x1b[H", 3); // sposta il cursore in alto a destra
 
-	drawRow(&ab);
+	drawRow(&ab); // disegna le righe e welcome message
 	
 	char buf[32];
-  	snprintf(buf, sizeof(buf), "\x1b[%d;%dH", E.cy + 1, E.cx + 1);
+  	snprintf(buf, sizeof(buf), "\x1b[%d;%dH", E.cy + 1, E.cx + 1); 
   	aBufferAppend(&ab, buf, strlen(buf));
-	
-	aBufferAppend(&ab, "\x1b[H", 3);
-	aBufferAppend(&ab, "\x1b[?25h", 6);
 
-	write(STDOUT_FILENO, ab.buffer, ab.len);
+	aBufferAppend(&ab, "\x1b[?25h", 6); // mostra il cursore
+
+	write(STDOUT_FILENO, ab.buffer, ab.len); // unica write con tutto
+	
 	aBufferFree(&ab);
 }
 
-
-/*
- * In caso di qualsiasi errore si chiama questa funzione
- * esegue refresh dello screen e chiama la exit(1) cioè con errore, il programma viene interrotto
- */
-void die(const char *s) {
-	refreshScreen();
-	perror(s);
-	exit(1);
-}
 
 /*
  * Disattiva la Raw Mode
@@ -203,8 +213,9 @@ void die(const char *s) {
 void disableRawMode() {
   
 	// Set configurazione flag originale
+	// Niente die() qui: siamo già dentro atexit, chiamare exit() di nuovo non è sicuro
 	if(tcsetattr(STDIN_FILENO, TCSAFLUSH, &E.origin_raw) == -1) {
-		die("tcsetattr");
+		perror("tcsetattr");
 	}
 }
 
@@ -239,11 +250,10 @@ void enableRawMode() {
 	}
 }
 
-
 /*
  * La funzione leggere un char
  */
-char readKey() {
+int readKey() {
 	int nread;
 	char c = '\0';
 
@@ -252,25 +262,52 @@ char readKey() {
 		die("read");
 	}
 
-	return c;
+	if (c == '\x1b') {
+		char seq[3];
+
+		// read() restituisce 0 in caso di timeout (VMIN=0, VTIME=1): ESC premuto da solo
+		if (read(STDIN_FILENO, &seq[0], 1) != 1) {
+			return '\x1b';
+		}
+
+		if (read(STDIN_FILENO, &seq[1], 1) != 1) {
+			return '\x1b';
+		}
+
+		if (seq[0] == '[') {
+			switch (seq[1]) {
+				case 'A': return ARROW_UP;
+				case 'B': return ARROW_DOWN;
+				case 'C': return ARROW_RIGHT;
+				case 'D': return ARROW_LEFT;
+			}
+		}
+
+		return '\x1b';
+
+	} else {
+		return c;
+	}
 } 
 
 /*
  * La funzione accetta un char e aggiorna la posizione del cursore nella struct globale 
  */
-void moveCursore(char key) {
+void moveCursor(int key) {
 	switch (key) {
-		case 'w':
-			E.cy++;
+		// La riga 0 è in alto: salire significa diminuire cy
+		// I controlli impediscono al cursore di uscire dallo schermo
+		case ARROW_UP:
+			if (E.cy > 0) E.cy--;
 			break;
-		case 'a':
-			E.cx--;
+		case ARROW_LEFT:
+			if (E.cx > 0) E.cx--;
 			break;
-		case 's':
-			E.cy--;
+		case ARROW_DOWN:
+			if (E.cy < E.screenrows - 1) E.cy++;
 			break;
-		case 'd':
-			E.cx++;
+		case ARROW_RIGHT:
+			if (E.cx < E.screencols - 1) E.cx++;
 			break;
 	}
 }
@@ -281,16 +318,15 @@ void moveCursore(char key) {
 void processReadKey() {
 
 	// lettura del char
-	char c = readKey();
-
+	int c = readKey();
 
 	// process
 	switch (c) {
 		// Cursor movement
-		case 'w':
-		case 'a':
-		case 's':
-		case 'd':
+		case ARROW_UP:
+		case ARROW_RIGHT:
+		case ARROW_DOWN:
+		case ARROW_LEFT:
 			moveCursor(c);
 			break;
 			
@@ -315,6 +351,7 @@ int main() {
 
 	// Azioni eseguite al'avvio
 	// 1. Calcolo dimensioni finestra terminale
+	// 2. Setting del  
 	initEditor();
 	
     while (1) {
