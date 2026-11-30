@@ -312,6 +312,43 @@ int snprintf ( char * s, size_t n, const char * format, ... );
 - `s` : Puntatore a dove è salvato il contenuto della stringa
 - `n` : 
 
+## Move the Cursor
+La gestione del movimento del cursore viene gestito aggiungendo a monte aggiungendo il salvataggio della posizione del cursore nella variabile globale `E` con `E.cx` ed `E.cy`. Viene poi realizzata una funzione dedicata chiamata `moveCursor()` aggiunta a sua volta alla funzione nata per processare qualsiasi tipologia di input passata al programma ovvero la `processReadKey()`. Segue la struttura creata:
+``` c
+/*
+ * La funzione accetta un char e aggiorna la posizione del cursore nella struct globale 
+ */
+void moveCursore(char key) {
+	switch (key) {
+		case 'w':
+			E.cy++;
+			break;
+		case 'a':
+			E.cx--;
+			break;
+		case 's':
+			E.cy--;
+			break;
+		case 'd':
+			E.cx++;
+			break;
+	}
+}
+```
+
+Struct globale aggiornata
+``` c
+struct editorConfig {
+
+	int cx;
+	int cy;
+
+	int screencols;
+	int screenrows;
+	struct termios origin_raw;
+};
+```
+
 
 
 

@@ -9,8 +9,10 @@
 
 // Stato originale del terminale: struct configurazione, dimensioni
 struct editorConfig {
-	int xc;
-	int yc;
+
+	int cx;
+	int cy;
+
 	int screencols;
 	int screenrows;
 	struct termios origin_raw;
@@ -80,8 +82,8 @@ int getWindowSize(int *cols, int *rows) {
 */
 void initEditor() {
 	// Cursor position
-	E.xc = 0;
-	E.yc = 0;
+	E.cx = 0;
+	E.cy = 0;
 
 	// Calcolo dimensioni finestra terminale in proprietà globali
 	getWindowSize(&E.screencols, &E.screenrows);
@@ -172,6 +174,10 @@ void refreshScreen() {
 
 	drawRow(&ab);
 	
+	char buf[32];
+  	snprintf(buf, sizeof(buf), "\x1b[%d;%dH", E.cy + 1, E.cx + 1);
+  	aBufferAppend(&ab, buf, strlen(buf));
+	
 	aBufferAppend(&ab, "\x1b[H", 3);
 	aBufferAppend(&ab, "\x1b[?25h", 6);
 
@@ -249,6 +255,25 @@ char readKey() {
 	return c;
 } 
 
+/*
+ * La funzione accetta un char e aggiorna la posizione del cursore nella struct globale 
+ */
+void moveCursore(char key) {
+	switch (key) {
+		case 'w':
+			E.cy++;
+			break;
+		case 'a':
+			E.cx--;
+			break;
+		case 's':
+			E.cy--;
+			break;
+		case 'd':
+			E.cx++;
+			break;
+	}
+}
 
 /*
  * Lettura di un char e process delle special key
@@ -261,7 +286,14 @@ void processReadKey() {
 
 	// process
 	switch (c) {
-
+		// Cursor movement
+		case 'w':
+		case 'a':
+		case 's':
+		case 'd':
+			moveCursor(c);
+			break;
+			
 		// process: quit program
 		case CTRL_KEY('q'):
 			write(STDOUT_FILENO, "\x1b[2J", 4);
