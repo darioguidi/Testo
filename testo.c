@@ -7,6 +7,11 @@
 #include <sys/ioctl.h>
 #include <string.h>
 
+typedef struct erow {
+	int size; 
+	char *chars;
+} erow;
+
 // Stato originale del terminale: struct configurazione, dimensioni
 struct editorConfig {
 	int cx;
@@ -15,6 +20,9 @@ struct editorConfig {
 	int screencols;
 	int screenrows;
 	struct termios origin_raw;
+
+	int numrows;
+	erow row;
 };
 struct editorConfig E;
 
@@ -35,6 +43,7 @@ struct aBuffer {
 	char *buffer;
 	int len;
 };
+
 
 #define TESTO_VERSION "0.0.1"
 #define CTRL_KEY(k) ((k) & 0x1f)

@@ -919,6 +919,33 @@ freccia giù premuta
 Quando premiamo `Ctrl+Q`, `processReadKey()` pulisce lo schermo e chiama `exit(0)`, che esegue `disableRawMode()` e restituisce il terminale nello stato in cui lo avevamo trovato.
 
 
+# 5 Section: A Text Viewer
+Questa sezione implementerà nel nostro codice tutta la parte inerente al salvataggio del testo e della sua medesima visualizzazione. La sezione precedente a questa si è occupata di implementare le basi del nostro programma. 
+
+La prima cosa che ci serve fare è definire una struttra in grado di salvare (storing) i dati di una riga di testo:
+``` c
+typedef struct erow {
+	int size; 
+	char *chars;
+} erow;
+```
+
+Inoltre definiamo una di queste strutture nella nostra struct globale delle configurazioni del terminale:
+``` c
+struct editorConfig {
+	int cx;
+	int cy;
+
+	int screencols;
+	int screenrows;
+	struct termios origin_raw;
+
+	int numrows;
+	erow row;
+};
+struct editorConfig E;
+```
+
 
 
 
