@@ -879,19 +879,10 @@ switch (c) {
 
 Più `case` uno sotto l'altro senza `break` condividono lo stesso codice: qualsiasi freccia esegue `moveCursor(c)`.
 
-## 3.12 Function Prototypes
-In C una funzione deve essere dichiarata prima di essere usata. `initEditor()` chiama `die()`, ma nel file `die()` è definita più in basso. Senza nessuna indicazione, il compilatore incontrerebbe una funzione che non conosce e genererebbe un warning (*implicit declaration of function*).
+## 3.12 Page Up and Page Down Keys
 
-La soluzione è un **prototipo**: la sola firma della funzione, senza corpo, scritta in cima al file:
 
-``` c
-// Prototipi: funzioni usate prima della loro definizione
-void die(const char *s);
-```
-
-Il prototipo comunica al compilatore nome, parametri e tipo di ritorno della funzione; la definizione vera e propria può così trovarsi in qualsiasi punto del file.
-
-## 3.13 Program Flow
+# 4 Program Flow
 Mettendo insieme tutti i pezzi, il programma segue sempre lo stesso schema:
 
 ``` c
