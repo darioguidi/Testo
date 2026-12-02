@@ -1,7 +1,10 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/testo-logo-white.svg">
-  <img src="images/testo-logo.svg" alt="Testo" width="390">
-</picture>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/testo-logo-white.svg">
+    <source media="(prefers-color-scheme: light)" srcset="images/testo-logo.svg">
+    <img src="images/testo-logo.svg" alt="Testo" width="390">
+  </picture>
+</p>
 
 ---
 

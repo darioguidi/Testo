@@ -1,0 +1,1157 @@
+% !TEX program = pdflatex
+% Versione LaTeX di docs/monolith.md
+\documentclass[11pt,a4paper]{article}
+
+% --- Lingua e codifica -------------------------------------------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[italian]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[autostyle,italian=guillemets]{csquotes}
+\usepackage{newunicodechar}
+\newunicodechar{→}{\ensuremath{\rightarrow}}
+
+% --- Impaginazione -----------------------------------------------------------
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{setspace}
+\onehalfspacing
+\setlength{\parskip}{0.4em}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+
+% --- Tabelle -----------------------------------------------------------------
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+
+% --- Codice ------------------------------------------------------------------
+\usepackage[dvipsnames]{xcolor}
+\usepackage{listings}
+\lstset{
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{RoyalBlue}\bfseries,
+  commentstyle=\color{Gray}\itshape,
+  stringstyle=\color{BrickRed},
+  numbers=left,
+  numberstyle=\tiny\color{Gray},
+  numbersep=8pt,
+  frame=tb,
+  framerule=0.4pt,
+  rulecolor=\color{Gray},
+  backgroundcolor=\color{gray!6},
+  breaklines=true,
+  breakatwhitespace=false,
+  postbreak=\mbox{\textcolor{Gray}{$\hookrightarrow$}\space},
+  tabsize=4,
+  showstringspaces=false,
+  columns=fullflexible,
+  keepspaces=true,
+  aboveskip=1em,
+  belowskip=1em,
+  extendedchars=true,
+  literate=
+    {à}{{\`a}}1 {è}{{\`e}}1 {é}{{\'e}}1 {ì}{{\`i}}1
+    {ò}{{\`o}}1 {ù}{{\`u}}1 {È}{{\`E}}1
+    {→}{{$\rightarrow$}}2
+}
+\lstdefinestyle{plain}{language={},numbers=none,keywordstyle=,stringstyle=}
+
+% --- Codice in linea ---------------------------------------------------------
+\newcommand{\code}[1]{\texttt{#1}}
+
+% --- Collegamenti ------------------------------------------------------------
+\usepackage[hidelinks]{hyperref}
+\hypersetup{
+  pdftitle={Testo: progettazione e sviluppo di un text editor da terminale in C},
+  pdfauthor={Dario Guidi},
+  pdfkeywords={C, POSIX, termios, raw mode, escape sequence, text editor}
+}
+
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{2}
+
+% --- Frontespizio ------------------------------------------------------------
+\title{\textbf{Testo}\\[0.3em]
+  \large Progettazione e sviluppo di un text editor da terminale in C}
+\author{Dario Guidi}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+\noindent Questo documento descrive la progettazione e lo sviluppo di \emph{Testo},
+un editor di testo minimale per terminale scritto in linguaggio C e basato
+esclusivamente sulla libreria standard e sulle API POSIX. Vengono analizzati il
+passaggio del terminale dalla \emph{cooked mode} alla \emph{raw mode} tramite la
+struttura \code{termios}, la lettura dell'input byte per byte, il controllo del
+terminale mediante \emph{escape sequence} VT100/ANSI, la misurazione della finestra
+tramite \code{ioctl()} e, in alternativa, tramite l'interrogazione della posizione
+del cursore. Sono infine discussi l'uso di un \emph{append buffer} per ridurre lo
+sfarfallio dello schermo e la gestione del movimento del cursore con i tasti
+freccia. Il documento ha inoltre la funzione di diario tecnico: per ogni scelta
+riporta le versioni intermedie del codice, i bug incontrati e le relative correzioni.
+
+\medskip
+\noindent\textbf{Parole chiave:} C, POSIX, \code{termios}, raw mode, escape sequence, text editor.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section{Project Introduction}
+
+La realizzazione di questo paper risulta per me fondamentale: serve tanto a me quanto a chiunque altro sarà interessato a comprendere le logiche che vi sono dietro a Testo e a chi mai vorrà contribuire a portare avanti il progetto. Quello che segue rappresenta per me il primo documento di testo tecnico, nonché la prima volta che un mio progetto risulta avere un documento così profondo. Il nome che ho affidato a questo file è decisamente azzeccato: più che un semplice documento tecnico, rappresenta la traccia del mio passaggio.
+
+\subsection{What is Testo?}
+
+Prima ancora di addentrarci nelle logiche da implementare e nei temi da scoprire durante lo sviluppo, credo sia altrettanto fondamentale definire a parole quello che voglio che diventi \textbf{Testo}.
+
+Da cosa nasce l'idea di \textbf{Testo}? In parole povere desideravo realizzare qualcosa di mio, essendo veramente stanco di consumare solo quello che mi veniva propinato. In particolare desideravo realizzare qualcosa di funzionale: tutti i progetti precedenti avevano come unico scopo la mia personale soddisfazione, mentre questo comprenderebbe un reale, seppur ormai replicato e superato, fine.
+
+\section{Requirements}
+
+Testo è scritto in C e utilizza solamente la libreria standard e le API POSIX: non ha dipendenze esterne da installare. Servono però alcune condizioni:
+
+\begin{itemize}
+  \item \textbf{Un sistema Unix-like} (Linux, macOS oppure WSL su Windows). Librerie come \code{\textless{}termios.h\textgreater{}}, \code{\textless{}unistd.h\textgreater{}} e \code{\textless{}sys/ioctl.h\textgreater{}} esistono solo sui sistemi POSIX. Compilando direttamente da Windows (ad esempio da PowerShell con MinGW) si ottiene l'errore \code{fatal error: termios.h: No such file or directory}.
+  \item \textbf{Un compilatore C} che supporti lo standard C99 (\code{gcc} oppure \code{clang}).
+  \item \textbf{\code{make}} (opzionale), per usare il \code{Makefile} presente in repo.
+  \item \textbf{Un terminale che supporti le sequenze di escape VT100/ANSI}, cioè praticamente qualsiasi terminale moderno.
+\end{itemize}
+
+Per compilare ed eseguire:
+
+\begin{lstlisting}[language=bash,numbers=none]
+make
+./testo
+\end{lstlisting}
+
+Il \code{Makefile} compila con i flag \code{-{}Wall -{}Wextra -{}pedantic -{}std=c99}: i primi tre attivano quasi tutti i warning del compilatore, l'ultimo fissa lo standard del linguaggio a C99.
+
+\section{Development}
+
+\subsection{Why Enter the Raw Mode}
+
+Il primo tema che mi sono ritrovato a studiare durante lo sviluppo è quello inerente alle modalità presenti nel terminale. Dobbiamo quindi affrontare il primo elefante in questo negozio di porcellana, ovvero comprendere cosa sia la \textbf{Raw Mode}.
+
+Per riuscire in questo, trovo molto utile impegnarmi a comprendere \emph{tutte} le modalità descrivibili in terminale. Parliamo dunque della \textbf{Cooked Mode} e della \textbf{Raw Mode}.
+
+Normalmente tra la keyboard ed il PC è presente un componente del kernel chiamato \textbf{Line Discipline}. Esso trattiene tutti gli input forniti da keyboard, presenti come byte, in un buffer e permette una serie di cose: in particolare mostra a schermo i byte nel loro corrispettivo \emph{char}, permette di spostarsi avanti e indietro con le freccette e di cancellare con \emph{backspace} questi byte dal buffer.
+
+La \textbf{Cooked Mode} ha questo componente attivato, mentre la \textbf{Raw Mode} lo disattiva. Con le informazioni raccolte possiamo quindi descrivere e dedurre una serie di comportamenti che, per raggiungere il nostro fine, ovvero realizzare un text editor in bash, risulta di fondamentale importanza identificare.
+
+La \textbf{Cooked Mode} ha la particolarità di raccogliere gli input da keyboard, mostrarli a schermo nel loro corrispettivo \emph{char} e aspettare il comando \emph{Enter} per eseguire quanto scritto. Le combinazioni di tasti CTRL+? hanno un loro significato, come CTRL+C (kill del processo) e CTRL+Z (sospensione del processo). L'invio a capo viene tradotto come \code{\textbackslash{}r\textbackslash{}n}, andando a capo e a inizio riga.
+
+D'altra parte la \textbf{Raw Mode} si comporta in modo del tutto differente. Innanzitutto questa legge gli input nel momento in cui vengono inseriti e non aspetta l'invio da parte dell'utente. Le combinazioni CTRL+? vengono lette come byte. L'invio a capo viene letto come \code{\textbackslash{}r} (il byte \code{13}), senza nessuna traduzione in \code{\textbackslash{}n}.
+
+Ora che si è capito esattamente cosa sia la Raw Mode possiamo rispondere alla domanda posta come titolo. Dobbiamo necessariamente entrare in questa modalità proprio per simulare il comportamento di un normale text editor: abbiamo bisogno di una lettura immediata dei char di input e non di attendere un dato input per la lettura del terminale.
+
+\subsection{How to Enter the Raw Mode}
+
+Come possiamo replicare questa modalità? Prima ancora di capire il come, illustro gli strumenti che abbiamo a disposizione per manipolare il terminale. I primi strumenti arrivano dalla libreria:
+
+\begin{lstlisting}[language=C]
+#include <termios.h>
+\end{lstlisting}
+
+Questa libreria fornisce in particolare una \code{struct} che permette di manipolare la configurazione del terminale, mediante l'attivazione di alcuni flag. Per prima cosa abbiamo definito una struct globale per mantenere lo stato originale del terminale.
+
+\begin{lstlisting}[language=C]
+struct termios origin_raw;
+\end{lstlisting}
+
+Il ragionamento è semplice: definire le logiche di attivazione e disattivazione della \textbf{Raw Mode}. Per fare questo abbiamo definito due metodi: \code{enableRawMode} e \code{disableRawMode}.
+
+\subsubsection{Enable Raw Mode}
+
+Il metodo \code{enableRawMode} utilizza un metodo proveniente da un'altra libreria:
+
+\begin{lstlisting}[language=C]
+void enableRawMode() {
+	if (tcgetattr(STDIN_FILENO, &origin_raw) == -1) {
+		die("tcgetattr");
+	}
+	atexit(disableRawMode);
+	...
+}
+\end{lstlisting}
+
+\subsubsection{\texorpdfstring{What is the function \code{tcgetattr()}}{What is the function tcgetattr()}}
+
+Il metodo introdotto è \code{tcgetattr()} della libreria \code{termios.h}. Questo permette di copiare la configurazione di default del terminale, composta da diversi flag, relativa allo standard input \code{STDIN\_FILENO}, nella struct termios definita a livello globale. Ora abbiamo un \enquote{backup} della situazione di partenza.
+
+\subsubsection{\texorpdfstring{What is the function \code{exit()}}{What is the function exit()}}
+
+La funzione \code{exit()} fa parte della seguente libreria:
+
+\begin{lstlisting}[language=C]
+#include <stdlib.h>
+\end{lstlisting}
+
+Questa interrompe l'esecuzione del programma in qualsiasi punto del programma in cui esso si trovi. La firma è la seguente:
+
+\begin{lstlisting}[language=C]
+void exit(int status);
+\end{lstlisting}
+
+La funzione accetta due stati:
+
+\begin{itemize}
+  \item \code{EXIT\_SUCCESS}, che corrisponde a \code{0}, indica che il programma si conclude senza errori.
+  \item \code{EXIT\_FAILURE}, che corrisponde solitamente a \code{1}, indica che il programma si conclude con errori.
+\end{itemize}
+
+Va specificato che la funzione \code{exit()} non conclude l'esecuzione del programma in maniera brusca, ma effettua un \textbf{clean-up}:
+
+\begin{itemize}
+  \item \textbf{Esegue tutte le funzioni registrate con \code{atexit()}}: vengono eseguite tutte le funzioni registrate. Noi abbiamo già registrato la funzione di disattivazione della raw mode.
+  \item \textbf{Svuota i buffer di I/O}
+  \item \textbf{Chiude tutti gli stream di file aperti}
+  \item \textbf{Rimuove i file temporanei}: rimozione di tutti i file creati con la funzione \code{tmpfile()}.
+\end{itemize}
+
+\subsubsection{\texorpdfstring{What is the function \code{atexit()}}{What is the function atexit()}}
+
+Anche \code{atexit()} fa parte di \code{\textless{}stdlib.h\textgreater{}}. Serve a registrare una funzione che verrà eseguita automaticamente quando il programma termina, sia con \code{exit()} sia con il \code{return} del \code{main}:
+
+\begin{lstlisting}[language=C]
+int atexit(void (*function)(void));
+\end{lstlisting}
+
+Accetta un puntatore a una funzione che non prende parametri e non restituisce nulla, come \code{disableRawMode}. Se vengono registrate più funzioni, sono eseguite in ordine inverso rispetto alla registrazione. Grazie a questa chiamata non dobbiamo ricordarci di disattivare la raw mode in ogni punto in cui il programma può terminare: qualunque sia l'uscita, il terminale viene restituito all'utente così come lo avevamo trovato.
+
+\subsubsection{Error Handling}
+
+Il metodo \code{tcgetattr()} in caso di errore restituisce \code{-{}1}. Ho creato un metodo di utility \code{die()} che, una volta invocato, deve fare il refresh dello schermo e invocare la \code{exit(1)}.
+
+\begin{lstlisting}[language=C]
+void refreshScreen() {
+    write(STDOUT_FILENO, "\x1b[2J", 4); // Invia la sequenza di escape ANSI (4 byte) per cancellare tutto il contenuto visibile dello schermo (terminale)
+    write(STDOUT_FILENO, "\x1b[H", 3);  // Invia la sequenza di escape ANSI (3 byte) per riposizionare il cursore in alto a sinistra (riga 1, colonna 1)
+}
+
+void die(const char *s) {
+	refreshScreen();
+	perror(s);
+	exit(1);
+}
+\end{lstlisting}
+
+\textbf{Aggiornamento.} Più avanti \code{refreshScreen()} è diventata la funzione che ridisegna l'intero schermo (tilde, messaggio di benvenuto, cursore: vedi 3.9). Se \code{die()} continuasse a chiamarla, ridisegnerebbe l'editor proprio mentre il programma sta morendo, e il messaggio d'errore finirebbe in mezzo alle tilde. Per questo ora \code{die()} pulisce lo schermo da sola:
+
+\begin{lstlisting}[language=C]
+void die(const char *s) {
+	write(STDOUT_FILENO, "\x1b[2J", 4); // pulisce lo schermo
+	write(STDOUT_FILENO, "\x1b[H", 3);  // cursore in alto a sinistra
+
+	perror(s);
+	exit(1);
+}
+\end{lstlisting}
+
+\subsubsection{\texorpdfstring{What is the function \code{perror()}}{What is the function perror()}}
+
+La funzione \code{perror()} fa parte di \code{\textless{}stdio.h\textgreater{}} e stampa un messaggio di errore leggibile:
+
+\begin{lstlisting}[language=C]
+void perror(const char *s);
+\end{lstlisting}
+
+Quasi tutte le funzioni di sistema, quando falliscono, salvano un codice di errore in una variabile globale chiamata \code{errno} (definita in \code{\textless{}errno.h\textgreater{}}). \code{perror()} stampa la stringa \code{s}, seguita da \code{: } e dalla descrizione testuale di quel codice. Ad esempio \code{die(\textquotedbl{}tcgetattr\textquotedbl{})} può produrre:
+
+\begin{lstlisting}[style=plain]
+tcgetattr: Inappropriate ioctl for device
+\end{lstlisting}
+
+Questo errore compare, ad esempio, se lo standard input non è un terminale (come lanciando \code{./testo \textless{} file.txt}). Passare il nome della funzione che ha fallito rende immediato capire dove si è rotto qualcosa.
+
+\subsubsection{Terminal Configuration}
+
+In realtà attivare la \textbf{Raw Mode} consiste nella manipolazione di tutti quei flag di configurazione presenti nella struct termios. Creiamo una struct partendo da quella globale:
+
+\begin{lstlisting}[language=C]
+struct termios raw = origin_raw;
+
+raw.c_iflag &= ~(BRKINT | ICRNL | INPCK | ISTRIP | IXON);
+raw.c_oflag &= ~(OPOST);
+raw.c_cflag |= (CS8);
+raw.c_lflag &= ~(ECHO | ICANON | IEXTEN | ISIG);
+raw.c_cc[VMIN] = 0;
+raw.c_cc[VTIME] = 1;
+\end{lstlisting}
+
+\subsubsection{What do the flags mean}
+
+La struct \code{termios} raccoglie la configurazione in quattro campi principali, ognuno dei quali è una \textbf{bitmask}: un intero in cui ogni bit accende o spegne una funzionalità. Le due operazioni usate sono:
+
+\begin{itemize}
+  \item \code{campo \&= \textasciitilde{}(FLAG\_A | FLAG\_B)}: \code{|} unisce i flag in una sola maschera, \code{\textasciitilde{}} la inverte, e l'\code{\&} \textbf{spegne} solo quei bit lasciando intatti tutti gli altri.
+  \item \code{campo |= (FLAG)}: \textbf{accende} quel bit.
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Flag della struttura \code{termios} modificati per attivare la raw mode.}
+\begin{tabularx}{\linewidth}{@{}l l Y Y@{}}
+\toprule
+\textbf{Campo} & \textbf{Flag} & \textbf{Cosa fa normalmente} & \textbf{Perché lo modifichiamo} \\
+\midrule
+\code{c\_iflag} (input) & \code{IXON} & \code{Ctrl+S} blocca l'output e \code{Ctrl+Q} lo riprende (\emph{flow control}) & Spento: altrimenti \code{Ctrl+Q}, che usiamo per uscire, non arriverebbe mai al programma \\
+\code{c\_iflag} & \code{ICRNL} & Traduce il \code{\textbackslash{}r} in ingresso in \code{\textbackslash{}n} & Spento: vogliamo leggere i byte così come sono (\code{Invio} e \code{Ctrl+M} arrivano come \code{13}) \\
+\code{c\_iflag} & \code{BRKINT} & Una condizione di \emph{break} invia il segnale \code{SIGINT} al programma & Spento (convenzione storica della raw mode) \\
+\code{c\_iflag} & \code{INPCK} & Attiva il controllo di parità sull'input & Spento (non si applica ai terminali moderni) \\
+\code{c\_iflag} & \code{ISTRIP} & Azzera l'ottavo bit di ogni byte letto & Spento: non vogliamo perdere informazioni \\
+\code{c\_oflag} (output) & \code{OPOST} & Post-elaborazione dell'output, in particolare traduce \code{\textbackslash{}n} in \code{\textbackslash{}r\textbackslash{}n} & Spento: per questo nel codice scriviamo sempre \code{\textbackslash{}r\textbackslash{}n} esplicitamente \\
+\code{c\_cflag} (control) & \code{CS8} & Imposta la dimensione del carattere a 8 bit & \textbf{Acceso} (è una maschera, non un flag da spegnere) \\
+\code{c\_lflag} (local) & \code{ECHO} & Stampa a schermo ogni tasto premuto & Spento: sarà l'editor a decidere cosa mostrare \\
+\code{c\_lflag} & \code{ICANON} & Modalità canonica: l'input arriva riga per riga, dopo \code{Invio} & Spento: è il cuore della raw mode, leggiamo byte per byte \\
+\code{c\_lflag} & \code{ISIG} & \code{Ctrl+C} e \code{Ctrl+Z} inviano i segnali di terminazione e sospensione & Spento: anche queste combinazioni diventano semplici byte \\
+\code{c\_lflag} & \code{IEXTEN} & \code{Ctrl+V} attende un carattere da inserire letteralmente & Spento \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+L'array \code{c\_cc} (\emph{control characters}) contiene invece dei valori numerici:
+
+\begin{itemize}
+  \item \code{VMIN = 0}: il numero minimo di byte che \code{read()} deve ricevere prima di restituire il controllo. Con \code{0}, \code{read()} può tornare anche senza aver letto nulla.
+  \item \code{VTIME = 1}: il tempo massimo di attesa di \code{read()}, espresso in decimi di secondo. Con \code{1}, se entro 100 ms non viene premuto nessun tasto, \code{read()} restituisce \code{0}.
+\end{itemize}
+
+Insieme, questi due valori fanno sì che il programma non resti bloccato per sempre in attesa di un tasto. Il loro effetto torna fondamentale nella lettura delle frecce (vedi 3.11).
+
+\subsubsection{\texorpdfstring{What is the function \code{tcsetattr()}}{What is the function tcsetattr()}}
+
+Abbiamo bisogno ora di applicare questo set di flag, dunque questa configurazione, al terminale. La funzione \code{tcsetattr()} della libreria \code{termios.h} fa proprio questo:
+
+\begin{lstlisting}[language=C]
+if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == -1) {
+	die("tcsetattr");
+}
+\end{lstlisting}
+
+\subsubsection{Disable Raw Mode}
+
+Per disattivare la raw mode abbiamo dunque bisogno di ripristinare la configurazione di partenza del terminale:
+
+\begin{lstlisting}[language=C]
+void disableRawMode() {
+    if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &origin_raw) == -1) {
+		die("tcsetattr");
+	}
+}
+\end{lstlisting}
+
+Il parametro \code{TCSAFLUSH} indica quando applicare la nuova configurazione: dopo che tutto l'output in sospeso è stato scritto, scartando l'input non ancora letto. Così eventuali tasti premuti mentre il programma si chiudeva non finiscono nella shell.
+
+\textbf{Aggiornamento.} \code{disableRawMode()} viene eseguita da \code{atexit()}, cioè mentre il programma è già in fase di uscita. Se qui chiamassimo \code{die()}, che a sua volta chiama \code{exit()}, avremmo un \code{exit()} dentro un \code{exit()}: un comportamento non definito dallo standard C. Nella versione attuale, in caso di errore, ci limitiamo a stampare il messaggio:
+
+\begin{lstlisting}[language=C]
+void disableRawMode() {
+	if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &E.origin_raw) == -1) {
+		perror("tcsetattr");
+	}
+}
+\end{lstlisting}
+
+Nota: \code{origin\_raw} ora vive dentro la struct globale \code{E} (vedi 3.6), per questo scriviamo \code{E.origin\_raw}.
+
+\subsection{Writing Text Logic}
+
+Ora possiamo ragionare su come implementare tutta la logica che vi è dietro la scrittura all'interno del text editor.
+
+\begin{lstlisting}[language=C]
+int main() {
+
+    enableRawMode();
+
+	while (1) {
+		refreshScreen();
+		processReadKey();
+	}
+
+    return 0;
+}
+\end{lstlisting}
+
+Serve creare una funzione che si occupi dell'acquisizione del char passato in input e della gestione delle varie \emph{special key} (quali tutte le combinazioni formate da CTRL+K). Questa è formata da due parti: acquisizione dell'input e gestione delle varie casistiche.
+
+\begin{lstlisting}[language=C]
+#define CTRL_KEY(k) ((k) & 0x1f)
+
+char readKey() {
+	int nread;
+	char c = '\0';
+
+	nread = read(STDIN_FILENO, &c, 1);
+	if (nread == -1) {
+		die("read");
+	}
+
+	return c;
+}
+
+void processReadKey() {
+	char c = readKey();
+
+	switch (c) {
+		case CTRL_KEY('q'):
+			write(STDOUT_FILENO, "\x1b[2J", 4);
+			write(STDOUT_FILENO, "\x1b[H", 3);
+			exit(0);
+			break;
+	}
+}
+\end{lstlisting}
+
+\subsubsection{\texorpdfstring{What is the function \code{read()}}{What is the function read()}}
+
+Si tratta di una funzione appartenente alla libreria \code{\textless{}unistd.h\textgreater{}} che permette la lettura di byte e il loro salvataggio in un buffer di memoria.
+
+\begin{lstlisting}[language=C]
+ssize_t read(int fd, void *buf, size_t count);
+\end{lstlisting}
+
+\begin{itemize}
+  \item \code{fd}: indica il file descriptor dal quale leggere; in questo caso passiamo \code{STDIN\_FILENO}, che vale \code{0} e rappresenta lo standard input da tastiera.
+  \item \code{*buf}: è il puntatore all'area di memoria dove verranno salvati i byte.
+  \item \code{count}: indica il numero massimo di byte da salvare in una singola chiamata. Per rappresentare un char basta 1 byte.
+  \item return \code{ssize\_t}: ritorna il numero di byte letti.
+\end{itemize}
+
+\subsubsection{\texorpdfstring{What is the function \code{write()}}{What is the function write()}}
+
+Si tratta di una funzione appartenente alla libreria \code{\textless{}unistd.h\textgreater{}} che permette la scrittura di byte. Segue la firma della funzione:
+
+\begin{lstlisting}[language=C]
+ssize_t write(int fileDescriptor, const void *buffer, size_t bytesToWrite);
+\end{lstlisting}
+
+\begin{itemize}
+  \item \code{fileDescriptor}: indica il file descriptor sul quale scrivere; in questo caso passiamo \code{STDOUT\_FILENO}, che vale \code{1} e rappresenta lo standard output (lo schermo del terminale). Questo \code{int} viene anche restituito dalla funzione \code{open()} quando vogliamo aprireun file locale.
+  \item \code{*buffer}: è il puntatore all'area di memoria dove sono salvati i byte da scrivere.
+  \item \code{bytesToWrite}: indica il numero massimo di byte da scrivere in una singola chiamata. Per rappresentare un char basta 1 byte.
+  \item return \code{ssize\_t}: ritorna il numero di byte scritti.
+\end{itemize}
+
+\subsubsection{\texorpdfstring{Why \code{read()} can return \code{0}}{Why read() can return 0}}
+
+Per come abbiamo configurato \code{VMIN} e \code{VTIME}, \code{read()} ha tre possibili esiti:
+
+\begin{itemize}
+  \item \code{1}: è stato letto un byte, cioè un tasto premuto.
+  \item \code{0}: sono passati 100 ms senza che arrivasse nulla. Non è un errore: \code{c} resta \code{\textquotesingle{}\textbackslash{}0\textquotesingle{}}, \code{processReadKey()} non fa niente e il ciclo del \code{main} ricomincia.
+  \item \code{-{}1}: errore vero, quindi chiamiamo \code{die(\textquotedbl{}read\textquotedbl{})}.
+\end{itemize}
+
+\subsubsection{\texorpdfstring{The macro \code{CTRL\_KEY()}}{The macro CTRL\_KEY()}}
+
+Quando premiamo \code{Ctrl} insieme a una lettera, il terminale invia il codice di quella lettera con i \textbf{bit 5, 6 e 7 azzerati}. Basta quindi un \code{\&} con \code{0x1f} (in binario \code{0001 1111}), che tiene solo i 5 bit più bassi:
+
+\begin{lstlisting}[style=plain]
+'q'          = 0x71 = 0111 0001
+0x1f         =        0001 1111
+-------------------------------- &
+CTRL_KEY('q') = 0x11 = 0001 0001  →  17
+\end{lstlisting}
+
+Il valore \code{17} è proprio il byte che arriva quando premiamo \code{Ctrl+Q}. Con la macro possiamo scrivere \code{case CTRL\_KEY(\textquotesingle{}q\textquotesingle{}):} invece di un poco leggibile \code{case 17:}.
+
+\subsection{Escape Sequences}
+
+Prima di andare avanti serve capire come si \enquote{comanda} un terminale. Il terminale riceve solamente byte: se gli inviamo \code{ciao} scrive \enquote{ciao}. Esistono però sequenze speciali che il terminale \textbf{interpreta come comandi} invece di stamparle: le \textbf{escape sequence}.
+
+Iniziano tutte con il byte \code{27}, il carattere \emph{Escape}, che in C scriviamo \code{\textbackslash{}x1b} (27 in esadecimale). Quelle che usiamo sono seguite da \code{[} e prendono il nome di \emph{Control Sequence}: dopo la \code{[} possono esserci dei parametri numerici, e la sequenza si chiude sempre con una lettera che indica il comando.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Escape sequence utilizzate da Testo.}
+\begin{tabularx}{\linewidth}{@{}l l Y@{}}
+\toprule
+\textbf{Sequenza} & \textbf{Byte} & \textbf{Cosa fa} \\
+\midrule
+\code{\textbackslash{}x1b[2J} & 4 & Cancella l'intero schermo (\code{J} = \emph{Erase in Display}, \code{2} = tutto lo schermo) \\
+\code{\textbackslash{}x1b[K} & 3 & Cancella dalla posizione del cursore fino a fine riga (\code{K} = \emph{Erase in Line}) \\
+\code{\textbackslash{}x1b[H} & 3 & Sposta il cursore in alto a sinistra (\code{H} = \emph{Cursor Position}, senza parametri vale \code{1;1}) \\
+\code{\textbackslash{}x1b[12;5H} & variabile & Sposta il cursore alla riga 12, colonna 5. Le coordinate partono da \textbf{1}, non da 0 \\
+\code{\textbackslash{}x1b[999C} & 6 & Sposta il cursore a destra di 999 colonne (\code{C} = \emph{Cursor Forward}), fermandosi al bordo \\
+\code{\textbackslash{}x1b[999B} & 6 & Sposta il cursore in basso di 999 righe (\code{B} = \emph{Cursor Down}), fermandosi al bordo \\
+\code{\textbackslash{}x1b[6n} & 4 & Chiede al terminale la posizione del cursore (\emph{Device Status Report}) \\
+\code{\textbackslash{}x1b[?25l} & 6 & Nasconde il cursore \\
+\code{\textbackslash{}x1b[?25h} & 6 & Mostra il cursore \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Il numero di byte va contato con attenzione, perché è il terzo argomento della \code{write()}: \code{\textbackslash{}x1b} è un solo byte, quindi \code{\textbackslash{}x1b[2J} è lungo 4.
+
+Il meccanismo funziona anche in direzione opposta: alcuni tasti, come le freccette, non hanno un byte proprio e il terminale li invia al programma come escape sequence (vedi 3.11).
+
+\subsection{Draw Tildes}
+
+Come in \code{vim}, vogliamo che ogni riga vuota dello schermo inizi con una \code{\textasciitilde{}}. La prima versione scriveva un numero fisso di righe, deciso da una costante:
+
+\begin{lstlisting}[language=C]
+/* 
+* Scrive un tilde, il char di a capo e il char di new line. 
+* Per farlo utilizza la funzione write() direttamente sullo standard di output (terminale)
+* Il numero esatto di scrittura e determinato dalla macro LENGHT_COLUMN_TILDE
+*/
+void drawRow() {
+	for (int y=0; y < LENGHT_COLUMN_TILDE; y++) {
+		write(STDOUT_FILENO, "~\r\n", 3);
+	}
+}
+\end{lstlisting}
+
+Ogni riga è composta da 3 byte: la \code{\textasciitilde{}}, il \code{\textbackslash{}r} che riporta il cursore a inizio riga e il \code{\textbackslash{}n} che lo porta alla riga successiva. Servono entrambi perché abbiamo spento \code{OPOST}, quindi il terminale non aggiunge più il \code{\textbackslash{}r} da solo.
+
+Questa versione ha due limiti, risolti nelle sezioni seguenti:
+
+\begin{itemize}
+  \item il numero di righe è fisso, mentre dovrebbe dipendere dall'altezza reale della finestra (3.6);
+  \item fa una \code{write()} per ogni riga, e questo causa uno sfarfallio dello schermo (3.9).
+\end{itemize}
+
+\subsection{Measure Window Size}
+
+Per misurare le dimensioni della finestra da terminale ricorreremo ad alcune funzioni contenute nella seguente libreria:
+
+\begin{lstlisting}[language=C]
+#include <sys/ioctl.h>
+\end{lstlisting}
+
+\subsubsection{Global State}
+
+Le dimensioni della finestra servono in più funzioni (\code{drawRow()}, \code{moveCursor()}, \ldots{}), quindi le salviamo in uno stato globale. Invece di avere tante variabili globali sparse, le raccogliamo in un'unica struct, \code{editorConfig}, di cui esiste una sola istanza chiamata \code{E}. Anche \code{origin\_raw}, che prima era una variabile globale a sé, è stata spostata qui dentro:
+
+\begin{lstlisting}[language=C]
+struct editorConfig {
+	int screencols;
+	int screenrows;
+	struct termios origin_raw;
+};
+
+struct editorConfig E;
+\end{lstlisting}
+
+Più avanti la struct si arricchirà con la posizione del cursore (vedi 3.11).
+
+\subsubsection{\texorpdfstring{struct \code{winsize}}{struct winsize}}
+
+Si tratta di una struttura in grado di salvare al suo interno le dimensioni di una determinata finestra. Essa sarebbe:
+
+\begin{lstlisting}[language=C]
+struct winsize {
+    unsigned short ws_row;    /* rows, in characters */
+    unsigned short ws_col;    /* columns, in characters */
+    unsigned short ws_xpixel; /* horizontal size, pixels (unused/0 in most terminals) */
+    unsigned short ws_ypixel; /* vertical size, pixels (unused/0 in most terminals) */
+};
+\end{lstlisting}
+
+\subsubsection{\texorpdfstring{What is the function \code{ioctl()}}{What is the function ioctl()}}
+
+Si tratta della funzione in grado di salvare le dimensioni correnti della finestra del terminale (righe, colonne e pixel) all'interno di una struttura dati struct winsize, interrogando direttamente il driver del terminale nel kernel tramite la richiesta \code{TIOCGWINSZ} (Terminal Input Output Control Get Window Size).
+
+\begin{lstlisting}[language=C]
+int ioctl(int fileDescriptor, unsigned long request, ...); 
+\end{lstlisting}
+
+\begin{itemize}
+  \item \code{fileDescriptor}: il terminale da interrogare, nel nostro caso \code{STDOUT\_FILENO}.
+  \item \code{request}: il tipo di richiesta, nel nostro caso \code{TIOCGWINSZ}.
+  \item \code{...}: il terzo argomento dipende dalla richiesta. Per \code{TIOCGWINSZ} è un \textbf{puntatore} a una \code{struct winsize} (\code{\&ws}), che \code{ioctl()} riempie con le dimensioni.
+  \item return \code{int}: \code{0} in caso di successo, \code{-{}1} in caso di errore.
+\end{itemize}
+
+\subsubsection{\texorpdfstring{The function \code{getWindowSize()}}{The function getWindowSize()}}
+
+La funzione riceve due puntatori e scrive le dimensioni direttamente nelle variabili a cui puntano. È il modo con cui in C una funzione \enquote{restituisce} più di un valore, lasciando libero il valore di ritorno per segnalare successo (\code{0}) o errore (\code{-{}1}):
+
+\begin{lstlisting}[language=C]
+int getWindowSize(int *cols, int *rows) {
+	struct winsize ws;
+
+	if ( (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) || (ws.ws_col == 0) ) {
+		// ioctl() non ha funzionato: proviamo la "hard way" (vedi 3.7)
+		if (write(STDOUT_FILENO, "\x1b[999C\x1b[999B", 12) != 12) return -1;
+		return getCursorPosition(rows, cols);
+	} else {
+		*cols = ws.ws_col;
+		*rows = ws.ws_row;
+		return 0;
+	}
+}
+\end{lstlisting}
+
+Il controllo \code{ws.ws\_col == 0} copre i casi in cui \code{ioctl()} dice di aver avuto successo ma restituisce comunque una finestra larga zero colonne.
+
+\subsubsection{\texorpdfstring{The function \code{initEditor()}}{The function initEditor()}}
+
+Per non sporcare il \code{main}, tutto ciò che va preparato all'avvio è raccolto in \code{initEditor()}, chiamata subito dopo \code{enableRawMode()}:
+
+\begin{lstlisting}[language=C]
+void initEditor() {
+	E.cx = 0;
+	E.cy = 0;
+
+	if (getWindowSize(&E.screencols, &E.screenrows) == -1) {
+		die("getWindowSize");
+	}
+}
+\end{lstlisting}
+
+Passiamo a \code{getWindowSize()} gli indirizzi dei campi della struct globale (\code{\&E.screencols}), così le dimensioni finiscono direttamente lì. Se non riusciamo a misurare la finestra, non ha senso proseguire, quindi chiamiamo \code{die()}.
+
+\subsection{The Hard Way To Mesure Windows Size}
+
+Il problema che emerge è quello per cui, seppur fighissima, la funzione \code{ioctl()} potrebbe non funzionare su tutti i sistemi. Quindi, la \emph{hard way} consiste in un calcolo esatto mediante il movimento del cursore delle righe e delle colonne.
+
+L'idea si divide in due passi:
+
+\begin{enumerate}
+  \item \textbf{Portare il cursore nell'angolo in basso a destra.} Inviamo \code{\textbackslash{}x1b[999C} (999 colonne a destra) e \code{\textbackslash{}x1b[999B} (999 righe in basso). Il terminale non fa mai uscire il cursore dallo schermo, quindi lo ferma all'ultima colonna e all'ultima riga. Usiamo \code{C} e \code{B} invece di \code{\textbackslash{}x1b[999;999H} perché il comportamento di \code{H} con coordinate fuori dallo schermo non è garantito, mentre \code{C} e \code{B} sono documentate per fermarsi al bordo.
+  \item \textbf{Chiedere al terminale dove si trova il cursore.} La sua posizione coincide con le dimensioni della finestra.
+\end{enumerate}
+
+Il secondo passo è svolto da \code{getCursorPosition()}:
+
+\begin{lstlisting}[language=C]
+int getCursorPosition(int *rows, int *cols) {
+	char buf[32];
+	unsigned int i = 0;
+
+	// Chiediamo la posizione del cursore
+	if (write(STDOUT_FILENO, "\x1b[6n", 4) != 4) return -1;
+
+	// Leggiamo la risposta byte per byte, fino alla 'R' finale
+	while (i < sizeof(buf) - 1) {
+		if (read(STDIN_FILENO, &buf[i], 1) != 1) break;
+		if (buf[i] == 'R') break;
+		i++;
+	}
+	buf[i] = '\0';
+
+	// La risposta deve iniziare con "\x1b["
+	if (buf[0] != '\x1b' || buf[1] != '[') return -1;
+	// Estraiamo i due numeri
+	if (sscanf(&buf[2], "%d;%d", rows, cols) != 2) return -1;
+
+	return 0;
+}
+\end{lstlisting}
+
+La sequenza \code{\textbackslash{}x1b[6n} fa sì che il terminale \textbf{risponda scrivendo sullo standard input}, come se l'utente avesse digitato la risposta. La risposta ha la forma \code{\textbackslash{}x1b[24;80R}, cioè riga 24 e colonna 80. Per questo la leggiamo con \code{read()} da \code{STDIN\_FILENO}:
+
+\begin{itemize}
+  \item leggiamo un byte alla volta finché non troviamo la \code{R} che chiude la risposta, oppure finché il buffer non è pieno (\code{sizeof(buf) -{} 1}, lasciando un posto libero);
+  \item al posto della \code{R} mettiamo \code{\textquotesingle{}\textbackslash{}0\textquotesingle{}}, il terminatore che trasforma il buffer in una stringa C valida;
+  \item controlliamo che la risposta inizi davvero con \code{\textbackslash{}x1b[};
+  \item passiamo a \code{sscanf()} la stringa a partire dal terzo carattere (\code{\&buf[2]}), cioè \code{24;80}.
+\end{itemize}
+
+Per provare questa strada anche su un sistema dove \code{ioctl()} funziona, basta forzare temporaneamente la condizione con \code{if (1 || ioctl(...) == -{}1 ...)}.
+
+\subsubsection{\texorpdfstring{What is the function \code{sscanf()}}{What is the function sscanf()}}
+
+\code{sscanf()} fa parte di \code{\textless{}stdio.h\textgreater{}} ed è la \enquote{sorella} di \code{scanf()}: invece di leggere dalla tastiera, legge da una stringa.
+
+\begin{lstlisting}[language=C]
+int sscanf(const char *str, const char *format, ...);
+\end{lstlisting}
+
+\begin{itemize}
+  \item \code{str}: la stringa da analizzare, nel nostro caso \code{\textquotedbl{}24;80\textquotedbl{}}.
+  \item \code{format}: lo schema che la stringa deve rispettare. \code{\textquotedbl{}\%d;\%d\textquotedbl{}} significa: un intero, un punto e virgola, un altro intero.
+  \item \code{...}: i puntatori dove salvare i valori trovati, nel nostro caso \code{rows} e \code{cols}.
+  \item return \code{int}: il numero di valori letti con successo. Se non è \code{2}, la risposta non era nel formato atteso.
+\end{itemize}
+
+\subsection{Last Line Bug}
+
+Il bug che introdotto riguarda la scrittura dei tilde in terminale. Il ciclo opera sull'intero ammontare di righe disponibili. Una volt arrivati all'ultima riga, quello che viene stampato rimane sempre \code{\textasciitilde{}\textbackslash{}r\textbackslash{}n}, dunque pur di eseguire tutti i comandi, il programma creava una new blank line di troppo. Ora questa fa eccezione.
+
+Il \code{\textbackslash{}n} scritto sull'ultima riga costringe il terminale a far scorrere tutto il contenuto verso l'alto di una riga, e così la prima tilde sparisce. La soluzione è scrivere \code{\textbackslash{}r\textbackslash{}n} su tutte le righe tranne l'ultima:
+
+\begin{lstlisting}[language=C]
+for (int y = 0; y < E.screenrows; y++) {
+	aBufferAppend(ab, "~", 1);
+
+	if (y < E.screenrows - 1) {
+		aBufferAppend(ab, "\r\n", 2);
+	}
+}
+\end{lstlisting}
+
+\subsection{Append buffer}
+
+Creiamo un Append Buffer per evitare di fare un numero spopositato di \code{write()} ad ogni refresh della finestra: questo potrebbe causare un effetto strano dovuto alle pause tra l'esecuzione di queste. Creiamo una unica grande \code{write()}. Per farlo salviamo tutto ciò che è necessario scrivere in una unica \code{write()}. In particolare torna utile per le write fatte per i tilde:
+
+\begin{lstlisting}[language=C]
+struct aBuffer {
+	char *buffer;
+	int len;
+};
+\end{lstlisting}
+
+Definiziamo anche un append buffer da usare di default che sarà vuoto:
+
+\begin{lstlisting}[language=C]
+#define ABUFFER_INIT {NULL, 0}
+\end{lstlisting}
+
+Realiziamo poi la funzione in grado di riempire il contenuto del nostro buffer.
+
+\begin{lstlisting}[language=C]
+void aBufferAppend(struct aBuffer *ab, const char *s, int len) {
+
+	char *new = realloc(ab->buffer, ab->len + len);
+
+	if (new == NULL) {
+		return;
+	} 
+
+	// Copiamo il contenuto di s in new
+	memcpy(&new[ab->len], s, len);
+	ab->buffer = new;
+	ab->len += len; 
+}
+\end{lstlisting}
+
+\subsubsection{\texorpdfstring{What is the function \code{memcpy()}}{What is the function memcpy()}}
+
+In questa funzione vediamo essere usata una funzione di libreria chiamata \code{memcpy} che ha come scopo quello di copia il contenuto in byte, da una osizione di memoria all'altra. Di seuito la definizione della funzione:
+
+\begin{lstlisting}[language=C]
+void *memcpy(void *dest_str, const void * src_str, size_t n)
+\end{lstlisting}
+
+\begin{itemize}
+  \item dest\_str = il puntatore che identifica l'array dove verranno salvati i dati
+  \item src\_str = il puntatore che identifica l'array da cui verrano presi i dati
+  \item n = numero di bytes da copiare
+\end{itemize}
+
+Nel nostro caso la destinazione è \code{\&new[ab-{}\textgreater{}len]}, cioè l'indirizzo del primo byte libero subito dopo il contenuto già presente: così il nuovo testo viene accodato e non sovrascrive quello vecchio.
+
+\subsubsection{\texorpdfstring{What is the function \code{realloc()}}{What is the function realloc()}}
+
+\code{realloc()} fa parte di \code{\textless{}stdlib.h\textgreater{}} e cambia la dimensione di un blocco di memoria allocato dinamicamente:
+
+\begin{lstlisting}[language=C]
+void *realloc(void *ptr, size_t size);
+\end{lstlisting}
+
+\begin{itemize}
+  \item \code{ptr}: il blocco attuale. Se è \code{NULL}, \code{realloc()} si comporta come \code{malloc()} e alloca un blocco nuovo. È per questo che \code{ABUFFER\_INIT} può partire da \code{\{NULL, 0\}}.
+  \item \code{size}: la nuova dimensione totale, nel nostro caso \code{ab-{}\textgreater{}len + len}.
+  \item return \code{void *}: il puntatore al blocco ridimensionato. \textbf{Può essere diverso da \code{ptr}}, perché se non c'è spazio per allargare il blocco sul posto, \code{realloc()} ne crea uno nuovo altrove, copia il contenuto e libera il vecchio.
+\end{itemize}
+
+In caso di errore \code{realloc()} restituisce \code{NULL} e \textbf{il vecchio blocco resta valido}. Per questo salviamo il risultato in \code{new} e lo assegniamo ad \code{ab-{}\textgreater{}buffer} solo dopo aver controllato che non sia \code{NULL}: scrivendo direttamente \code{ab-{}\textgreater{}buffer = realloc(ab-{}\textgreater{}buffer, ...)} perderemmo l'unico riferimento al vecchio blocco, senza più poterlo liberare (\emph{memory leak}).
+
+\subsubsection{Free the buffer}
+
+Tutto ciò che viene allocato con \code{realloc()} va liberato quando non serve più. La funzione \code{aBufferFree()} lo fa con \code{free()}:
+
+\begin{lstlisting}[language=C]
+void aBufferFree(struct aBuffer *ab) {
+	free(ab->buffer);
+}
+\end{lstlisting}
+
+\subsubsection{\texorpdfstring{Using the buffer in \code{refreshScreen()}}{Using the buffer in refreshScreen()}}
+
+Con l'append buffer \code{refreshScreen()} cambia ruolo: non scrive più direttamente sul terminale, ma costruisce in memoria l'intero fotogramma e lo invia con \textbf{una sola} \code{write()}. Anche \code{drawRow()} ora riceve il buffer e ci accoda le righe invece di scriverle:
+
+\begin{lstlisting}[language=C]
+void refreshScreen() {
+	struct aBuffer ab = ABUFFER_INIT;
+
+	aBufferAppend(&ab, "\x1b[?25l", 6); // nasconde il cursore
+	aBufferAppend(&ab, "\x1b[H", 3);    // cursore in alto a sinistra
+
+	drawRow(&ab);                        // tilde e messaggio di benvenuto
+
+	// posiziona il cursore (vedi 3.11)
+	char buf[32];
+	snprintf(buf, sizeof(buf), "\x1b[%d;%dH", E.cy + 1, E.cx + 1);
+	aBufferAppend(&ab, buf, strlen(buf));
+
+	aBufferAppend(&ab, "\x1b[?25h", 6); // mostra il cursore
+
+	write(STDOUT_FILENO, ab.buffer, ab.len); // unica write con tutto
+	aBufferFree(&ab);
+}
+\end{lstlisting}
+
+Rispetto alla prima versione ci sono altri due accorgimenti contro lo sfarfallio:
+
+\begin{itemize}
+  \item \textbf{Il cursore viene nascosto durante il disegno} (\code{\textbackslash{}x1b[?25l}) e mostrato solo alla fine (\code{\textbackslash{}x1b[?25h}). Altrimenti per un istante lo vedremmo saltare per lo schermo mentre il terminale elabora il buffer.
+  \item \textbf{Non cancelliamo più tutto lo schermo} con \code{\textbackslash{}x1b[2J} a ogni refresh. Ripartiamo dall'alto con \code{\textbackslash{}x1b[H} e ridisegniamo sopra al contenuto precedente; in \code{drawRow()}, dopo ogni riga, \code{\textbackslash{}x1b[K} cancella soltanto ciò che resta fino a fine riga. Così lo schermo non diventa mai, nemmeno per un istante, completamente vuoto.
+\end{itemize}
+
+\subsection{Welcome Message}
+
+Abbiamo aggiunto alla funzione \code{drawTilde()} la possibilità di stampare anche un messaggio di benvenuto (welcome message). Per farlo ho allocato uno pazio di memoria per salvare questo messaggio:
+
+\begin{lstlisting}[language=C]
+char welcome[80];
+\end{lstlisting}
+
+Dopo di che ho recuperato la lunghezza effettiva diquesto messaggio, utilizzando la funzione \code{snprintf()}:
+
+\begin{lstlisting}[language=C]
+int welcomelen = snprintf(welcome, sizeof(welcome), "TESTO - dario954 text editor --- version %s", TESTO_VERSION);
+\end{lstlisting}
+
+\subsubsection{\texorpdfstring{What is the functon \code{snprintf()}}{What is the functon snprintf()}}
+
+Si tratta di una funzione della libreria \code{\textless{}stdio.h\textgreater{}} la quale serve per stampare una specifica stringa fino ad una data lunghezza. La definizione è la seguente:
+
+\begin{lstlisting}[language=C]
+int snprintf ( char * s, size_t n, const char * format, ... );
+\end{lstlisting}
+
+\begin{itemize}
+  \item \code{s} : Puntatore a dove è salvato il contenuto della stringa
+  \item \code{n} : la dimensione massima del buffer \code{s}, terminatore \code{\textquotesingle{}\textbackslash{}0\textquotesingle{}} compreso. \code{snprintf()} non scrive mai più di \code{n} byte, quindi non può sforare la memoria a disposizione. Per questo passiamo \code{sizeof(welcome)}.
+  \item \code{format} : la stringa di formato, come in \code{printf()}. \code{\%s} viene sostituito dalla stringa passata dopo, \code{\%d} da un intero.
+  \item \code{...} : i valori da inserire al posto dei segnaposto, nel nostro caso \code{TESTO\_VERSION}.
+  \item return \code{int} : la lunghezza della stringa \textbf{che avrebbe scritto} se lo spazio fosse stato sufficiente, senza contare il \code{\textquotesingle{}\textbackslash{}0\textquotesingle{}}. Se il valore restituito è maggiore o uguale a \code{n}, la stringa è stata troncata.
+\end{itemize}
+
+La versione è definita con una macro in cima al file, così da poterla aggiornare in un solo punto:
+
+\begin{lstlisting}[language=C]
+#define TESTO_VERSION "0.0.1"
+\end{lstlisting}
+
+\subsubsection{Centering the message}
+
+Il messaggio viene stampato su una sola riga, a circa un decimo dell'altezza dello schermo (\code{y == E.screenrows / 10}) e centrato orizzontalmente:
+
+\begin{lstlisting}[language=C]
+if (y == E.screenrows / 10) {
+	char welcome[80];
+	int welcomelen = snprintf(welcome, sizeof(welcome), "TESTO - dario954 text editor --- version %s", TESTO_VERSION);
+
+	// Se la finestra è più stretta del messaggio, lo tronchiamo
+	if (welcomelen > E.screencols) {
+		welcomelen = E.screencols;
+	}
+
+	// Spazio libero a sinistra
+	int padding = (E.screencols - welcomelen) / 2;
+	if (padding) {
+		aBufferAppend(ab, "~", 1);
+		padding--;
+	}
+	while (padding--) aBufferAppend(ab, " ", 1);
+
+	aBufferAppend(ab, welcome, welcomelen);
+} else {
+	aBufferAppend(ab, "~", 1);
+}
+\end{lstlisting}
+
+\begin{itemize}
+  \item \textbf{Troncamento:} se il terminale è più stretto del messaggio, scriviamo solo i primi \code{E.screencols} caratteri, altrimenti il messaggio andrebbe a capo rompendo il disegno.
+  \item \textbf{Centratura:} lo spazio libero è \code{E.screencols -{} welcomelen}; metà va a sinistra. Ad esempio con 80 colonne e un messaggio di 46 caratteri, \code{padding} vale \code{(80 -{} 46) / 2 = 17}.
+  \item \textbf{La tilde:} anche la riga del messaggio è una riga vuota dell'editor, quindi deve iniziare con \code{\textasciitilde{}}. La tilde occupa il primo spazio del padding, per questo lo decrementiamo di uno; gli spazi rimanenti vengono aggiunti con il \code{while}.
+\end{itemize}
+
+\subsection{Move the Cursor}
+
+La gestione del movimento del cursore viene gestito aggiungendo a monte il salvataggio della posizione sulle coordinate orizzonatli e verticali del cursore nella variabile globale \code{E} con i valori interi \code{E.cx} ed \code{E.cy}. Viene poi realizzata una funzione dedicata chiamata \code{moveCursor()} aggiunta a sua volta alla funzione nata per processare qualsiasi tipologia di input passato al programma ovvero la \code{processReadKey()}. Segue la struttura creata:
+
+\begin{lstlisting}[language=C]
+/*
+ * La funzione accetta un char e aggiorna la posizione del cursore nella struct globale 
+ */
+void moveCursor(char key) {
+	switch (key) {
+		case 'w':
+			E.cy--;
+			break;
+		case 'a':
+			E.cx--;
+			break;
+		case 's':
+			E.cy++;
+			break;
+		case 'd':
+			E.cx++;
+			break;
+	}
+}
+\end{lstlisting}
+
+Struct globale aggiornata
+
+\begin{lstlisting}[language=C]
+struct editorConfig {
+
+	int cx;
+	int cy;
+
+	int screencols;
+	int screenrows;
+	struct termios origin_raw;
+};
+\end{lstlisting}
+
+Attenzione al verso: la riga \code{0} è quella \textbf{in alto}, quindi salire (\code{w}) significa \textbf{diminuire} \code{cy} e scendere (\code{s}) significa aumentarlo. Nella prima stesura i due casi erano invertiti.
+
+\subsubsection{Drawing the cursor}
+
+Modificare \code{E.cx} ed \code{E.cy} non sposta nulla sullo schermo: sono solo numeri in memoria. Il cursore viene spostato davvero in \code{refreshScreen()}, che dopo aver disegnato le righe accoda la sequenza \code{\textbackslash{}x1b[\textless{}riga\textgreater{};\textless{}colonna\textgreater{}H}:
+
+\begin{lstlisting}[language=C]
+char buf[32];
+snprintf(buf, sizeof(buf), "\x1b[%d;%dH", E.cy + 1, E.cx + 1);
+aBufferAppend(&ab, buf, strlen(buf));
+\end{lstlisting}
+
+\begin{itemize}
+  \item Usiamo \code{snprintf()} perché la sequenza contiene numeri che cambiano a ogni refresh, quindi va costruita al momento.
+  \item Il \code{+ 1} serve perché per noi la prima riga e la prima colonna sono \code{0}, mentre per il terminale sono \code{1}.
+  \item La lunghezza non è fissa (\code{\textbackslash{}x1b[1;1H} sono 6 byte, \code{\textbackslash{}x1b[24;80H} sono 8), quindi la calcoliamo con \code{strlen()}.
+\end{itemize}
+
+Dopo questa sequenza non deve esserci nessun altro \code{\textbackslash{}x1b[H}, altrimenti il cursore tornerebbe subito in alto a sinistra e sembrerebbe non muoversi mai. Era proprio il bug della prima versione.
+
+Ovviamente le lettere contrasegnate per il movimento del cursore non sono esttatamente le migliori opzioni, in quanto ci servono per formulare le parole che comporranno le frasi che comporrano il contenuto del file (che mio padre al mercato comprò). Dunque scelgo di utilizzare le freccette della mia tastiera. Come abbiamo detto poco sopra, tutti i tasti e in particolare le combinazioni di questi, vengono identificate e convertite in un formato definito \emph{escape sequance}.
+
+Le freccette sono identificate tutte da almeno 3 parti: la prima è sempre uguale ed è \code{\textbackslash{}x1b} dopo di che abbiamo \code{[} e infine la parte che varia in base alla freccia che premiamo è una delle seguenti: \code{A},\code{B},\code{C},\code{D}. Abbiamo già la struttura giusta, modifichiamo la \code{readKey()}:
+
+\begin{lstlisting}[language=C]
+char readKey() {
+	int nread;
+	char c = '\0';
+
+	nread = read(STDIN_FILENO, &c, 1);
+	if (nread == -1) {
+		die("read");
+	}
+
+	// Start ...
+	if (c == '\x1b') {
+		char seq[3];
+
+		if (read(STDIN_FILENO, &seq[0], 1) == -1) {
+			return '\x1b';
+		}
+
+		if (read(STDIN_FILENO, &seq[1], 1) == -1) {
+			return '\x1b';
+		}
+
+		if (seq[0] == '[') {
+			switch (seq[1]) {
+				case 'A': return 'w';
+				case 'B': return 's';
+				case 'C': return 'd';
+				case 'D': return 'a';
+			}
+		}
+
+		return '\x1b';
+
+	} else {
+		return c;
+	}
+
+	// ... End
+} 
+\end{lstlisting}
+
+Quando arriva un \code{\textbackslash{}x1b}, la funzione prova a leggere altri due byte, \code{seq[0]} e \code{seq[1]}. Se sono \code{[} seguito da una lettera tra \code{A} e \code{D}, si tratta di una freccia: \code{A} è su, \code{B} è giù, \code{C} è \textbf{destra} e \code{D} è \textbf{sinistra}. In tutti gli altri casi restituiamo semplicemente \code{\textbackslash{}x1b}, come se fosse stato premuto il solo tasto \emph{Escape}.
+
+Trasformiamo in costanti le istanze di \code{w},\code{a},\code{s},\code{d}:
+
+\begin{lstlisting}[language=C]
+enum editorKey {
+	ARROW_LEFT = 'a',
+	ARROW_RIGHT = 'd',
+	ARROW_UP = 'w',
+	ARROW_DOWN = 's'
+};
+\end{lstlisting}
+
+\subsubsection{\texorpdfstring{What is the special type \code{enum}?}{What is the special type enum?}}
+
+Un \code{enum} (\emph{enumerazione}) è un tipo che definisce un insieme di \textbf{costanti intere con un nome}:
+
+\begin{lstlisting}[language=C]
+enum nome {
+	COSTANTE_A,
+	COSTANTE_B = 10,
+	COSTANTE_C
+};
+\end{lstlisting}
+
+\begin{itemize}
+  \item Gli elementi sono separati da virgole e la definizione si chiude con \code{\};}, come una struct.
+  \item Se non specifichiamo un valore, il primo elemento vale \code{0} e ogni elemento successivo vale il precedente \code{+ 1}. Nell'esempio: \code{COSTANTE\_A = 0}, \code{COSTANTE\_B = 10}, \code{COSTANTE\_C = 11}.
+  \item I nomi possono essere usati ovunque serva un intero, anche nei \code{case} di uno \code{switch}.
+\end{itemize}
+
+Rispetto a scrivere i numeri direttamente, il codice diventa leggibile (\code{case ARROW\_UP:} invece di \code{case 1002:}), e se un valore cambia basta modificarlo in un solo punto. Rispetto a una serie di \code{\#define}, l'\code{enum} assegna i valori in automatico e raggruppa le costanti che appartengono allo stesso concetto.
+
+\subsubsection{Why the arrows are worth 1000}
+
+Mappare le frecce su \code{w}, \code{a}, \code{s}, \code{d} ha un difetto evidente: premendo la lettera \code{w} il cursore salirebbe, invece di scriverla. Le frecce hanno bisogno di valori che \textbf{nessun tasto normale può produrre}. Un \code{char} arriva al massimo a 255, quindi partendo da \code{1000} siamo sicuri di non confonderci:
+
+\begin{lstlisting}[language=C]
+enum editorKey {
+	ARROW_LEFT = 1000,
+	ARROW_RIGHT,  // 1001
+	ARROW_UP,     // 1002
+	ARROW_DOWN    // 1003
+};
+\end{lstlisting}
+
+Un valore come \code{1000} però non entra in un \code{char}, quindi \code{readKey()} deve restituire un \code{int}, e di conseguenza anche la variabile in \code{processReadKey()} e il parametro di \code{moveCursor()} diventano \code{int}:
+
+\begin{lstlisting}[language=C]
+int readKey() {
+	int nread;
+	char c = '\0';
+
+	nread = read(STDIN_FILENO, &c, 1);
+	if (nread == -1) {
+		die("read");
+	}
+
+	if (c == '\x1b') {
+		char seq[3];
+
+		// read() restituisce 0 in caso di timeout: è stato premuto solo ESC
+		if (read(STDIN_FILENO, &seq[0], 1) != 1) return '\x1b';
+		if (read(STDIN_FILENO, &seq[1], 1) != 1) return '\x1b';
+
+		if (seq[0] == '[') {
+			switch (seq[1]) {
+				case 'A': return ARROW_UP;
+				case 'B': return ARROW_DOWN;
+				case 'C': return ARROW_RIGHT;
+				case 'D': return ARROW_LEFT;
+			}
+		}
+
+		return '\x1b';
+	} else {
+		return c;
+	}
+}
+\end{lstlisting}
+
+Il controllo sulle due \code{read()} aggiuntive è \code{!= 1} e non \code{== -{}1}. Quando l'utente preme solo \emph{Escape} non arriva nessun altro byte, e grazie a \code{VTIME} la \code{read()} restituisce \code{0} dopo 100 ms (vedi 3.2). Con il controllo \code{== -{}1} questo caso non verrebbe riconosciuto e il programma andrebbe avanti leggendo valori casuali da \code{seq}.
+
+\subsubsection{Keeping the cursor inside the screen}
+
+Senza limiti, \code{E.cx} ed \code{E.cy} potrebbero diventare negativi o superare le dimensioni della finestra, generando sequenze come \code{\textbackslash{}x1b[0;-{}3H} che il terminale non sa interpretare. In \code{moveCursor()} spostiamo il cursore solo se resta dentro lo schermo:
+
+\begin{lstlisting}[language=C]
+void moveCursor(int key) {
+	switch (key) {
+		case ARROW_UP:
+			if (E.cy > 0) E.cy--;
+			break;
+		case ARROW_LEFT:
+			if (E.cx > 0) E.cx--;
+			break;
+		case ARROW_DOWN:
+			if (E.cy < E.screenrows - 1) E.cy++;
+			break;
+		case ARROW_RIGHT:
+			if (E.cx < E.screencols - 1) E.cx++;
+			break;
+	}
+}
+\end{lstlisting}
+
+Il limite è \code{screenrows -{} 1} (e \code{screencols -{} 1}) perché le coordinate partono da \code{0}: in uno schermo di 24 righe, l'ultima è la riga \code{23}.
+
+E in \code{processReadKey()} le frecce vengono inoltrate a \code{moveCursor()}:
+
+\begin{lstlisting}[language=C]
+switch (c) {
+	case ARROW_UP:
+	case ARROW_RIGHT:
+	case ARROW_DOWN:
+	case ARROW_LEFT:
+		moveCursor(c);
+		break;
+
+	case CTRL_KEY('q'):
+		// ...
+}
+\end{lstlisting}
+
+Più \code{case} uno sotto l'altro senza \code{break} condividono lo stesso codice: qualsiasi freccia esegue \code{moveCursor(c)}.
+
+\subsection{Function Prototypes}
+
+In C una funzione deve essere dichiarata prima di essere usata. \code{initEditor()} chiama \code{die()}, ma nel file \code{die()} è definita più in basso. Senza nessuna indicazione, il compilatore incontrerebbe una funzione che non conosce e genererebbe un warning (\emph{implicit declaration of function}).
+
+La soluzione è un \textbf{prototipo}: la sola firma della funzione, senza corpo, scritta in cima al file:
+
+\begin{lstlisting}[language=C]
+// Prototipi: funzioni usate prima della loro definizione
+void die(const char *s);
+\end{lstlisting}
+
+Il prototipo comunica al compilatore nome, parametri e tipo di ritorno della funzione; la definizione vera e propria può così trovarsi in qualsiasi punto del file.
+
+\subsection{Program Flow}
+
+Mettendo insieme tutti i pezzi, il programma segue sempre lo stesso schema:
+
+\begin{lstlisting}[language=C]
+int main() {
+	enableRawMode();   // 1. terminale in raw mode
+	initEditor();      // 2. cursore a (0,0) e misura della finestra
+
+	while (1) {
+		refreshScreen();   // 3. disegna lo schermo
+		processReadKey();  // 4. attende un tasto e reagisce
+	}
+
+	return 0;
+}
+\end{lstlisting}
+
+\begin{enumerate}
+  \item \textbf{\code{enableRawMode()}} salva la configurazione originale del terminale, registra \code{disableRawMode()} con \code{atexit()} e attiva la raw mode.
+  \item \textbf{\code{initEditor()}} azzera la posizione del cursore e salva le dimensioni della finestra in \code{E}.
+  \item \textbf{\code{refreshScreen()}} costruisce nell'append buffer l'intero fotogramma (tilde, messaggio di benvenuto, posizione del cursore) e lo invia con una sola \code{write()}.
+  \item \textbf{\code{processReadKey()}} legge un tasto con \code{readKey()} e decide cosa fare: le frecce spostano il cursore, \code{Ctrl+Q} termina il programma. Se entro 100 ms non arriva nulla, non fa niente e il ciclo ricomincia.
+\end{enumerate}
+
+Ad esempio, ecco cosa succede quando premiamo la freccia giù:
+
+\begin{lstlisting}[style=plain]
+freccia giù premuta
+  → il terminale invia i byte  \x1b  [  B
+  → readKey() li riconosce e restituisce ARROW_DOWN
+  → processReadKey() chiama moveCursor(ARROW_DOWN)
+  → moveCursor() incrementa E.cy (se non siamo sull'ultima riga)
+  → il ciclo ricomincia: refreshScreen() invia \x1b[2;1H
+  → il cursore appare una riga più in basso
+\end{lstlisting}
+
+Quando premiamo \code{Ctrl+Q}, \code{processReadKey()} pulisce lo schermo e chiama \code{exit(0)}, che esegue \code{disableRawMode()} e restituisce il terminale nello stato in cui lo avevamo trovato.
+
+\end{document}
