@@ -540,7 +540,7 @@ void aBufferAppend(struct aBuffer *ab, const char *s, int len) {
 ```
 
 ### What is the function `memcpy()` 
-In questa funzione vediamo essere usata una funzione di libreria chiamata `memcpy` che ha come scopo quello di copia il contenuto in byte, da una osizione di memoria all'altra. Di seuito la definizione della funzione:
+In questa funzione vediamo essere usata una funzione di libreria (`stdlib.h`) chiamata `memcpy` che ha come scopo quello di copiare il contenuto in byte, da una posizione di memoria all'altra. Di seuito la definizione della funzione:
 ``` c
 void *memcpy(void *dest_str, const void * src_str, size_t n)
 ``` 
@@ -945,7 +945,26 @@ struct editorConfig {
 };
 struct editorConfig E;
 ```
+Realizziamo una funzione tale da poter "hard codare" una stringa al suo interno:
+``` c
+/*
+ * Hard coding row for test 
+ */
+void editorOpen() {
+	
+	// La nostra stringa
+	char *line  = "Hello";
+	ssize_t linelen = 4;
 
+	E.row.size = linelen;
+	E.row.chars = malloc(linelen+1);
+	
+	memcpy(E.row.chars, line, linelen);
+
+	E.row.chars[linelen] = '\0';
+	E.rownum = 1; 
+}
+```
 
 
 

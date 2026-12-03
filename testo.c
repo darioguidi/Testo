@@ -7,6 +7,7 @@
 #include <sys/ioctl.h>
 #include <string.h>
 
+// storing row data and lenght
 typedef struct erow {
 	int size; 
 	char *chars;
@@ -107,6 +108,24 @@ int getWindowSize(int *cols, int *rows) {
 		*rows = ws.ws_row;
 		return 0;
 	}
+}
+
+/*
+ * Hard coding row for test 
+ */
+void editorOpen() {
+	
+	// La nostra stringa
+	char *line  = "Hello";
+	ssize_t linelen = 4;
+
+	E.row.size = linelen;
+	E.row.chars = malloc(linelen+1);
+	
+	memcpy(E.row.chars, line, linelen);
+
+	E.row.chars[linelen] = '\0';
+	E.rownum = 1; 
 }
 
 /*
@@ -411,6 +430,7 @@ int main() {
 	// 1. Calcolo dimensioni finestra terminale
 	// 2. Setting coordinate cursore
 	initEditor();
+	editorOpen();
 	
 	// Main Loop
     while (1) {
