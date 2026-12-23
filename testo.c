@@ -15,13 +15,19 @@ typedef struct erow {
 
 // Stato originale del terminale: struct configurazione, dimensioni
 struct editorConfig {
+	
+	// Cursor position
 	int cx;
 	int cy;
 
+	// Window size
 	int screencols;
 	int screenrows;
-	struct termios origin_raw;
 
+	// Terminal configuration
+	struct termios origin_raw;
+	
+	// Row stored to be printed
 	int numrows;
 	erow row;
 };
@@ -125,7 +131,7 @@ void editorOpen() {
 	memcpy(E.row.chars, line, linelen);
 
 	E.row.chars[linelen] = '\0';
-	E.rownum = 1; 
+	E.numrows = 1; 
 }
 
 /*
@@ -179,30 +185,39 @@ void drawRow(struct aBuffer *ab) {
 		// Bug Fix: Arrivati all'ultima riga di terminale
 		// pur di scrivere "\r\n" il programma crea una blank line di troppo
 		
-		// aggiunto messaggio di benvenuto
-		if (y == E.screenrows / 10) {
-			char welcome[80];
-			
-			// Print
-			int welcomelen = snprintf(welcome, sizeof(welcome), "TESTO - dario954 text editor --- version %s", TESTO_VERSION);
+		if (y >= E.numrows) {
+			// aggiunto messaggio di benvenuto
+			if (y == E.screenrows / 10) {
+				char welcome[80];
+				
+				// Print
+				int welcomelen = snprintf(welcome, sizeof(welcome), "TESTO - dario954 text editor --- version %s", TESTO_VERSION);
 
-			if (welcomelen > E.screencols) {
-				welcomelen = E.screencols;
-			}
+				if (welcomelen > E.screencols) {
+					welcomelen = E.screencols;
+				}
 
-			// Center it
-			int padding = (E.screencols - welcomelen) / 2;
-			if (padding) {
+				// Center it
+				int padding = (E.screencols - welcomelen) / 2;
+				if (padding) {
+					aBufferAppend(ab, "~", 1);
+					padding--;
+				}
+				while (padding--) aBufferAppend(ab, " ", 1);
+
+
+				aBufferAppend(ab, welcome, welcomelen);
+
+			} else {
 				aBufferAppend(ab, "~", 1);
-				padding--;
 			}
-			while (padding--) aBufferAppend(ab, " ", 1);
-
-
-			aBufferAppend(ab, welcome, welcomelen);
 
 		} else {
-			aBufferAppend(ab, "~", 1);
+			int len = E.row.size;
+			if (len > E.screencols) {
+				len = E.screencols;
+			}
+			aBufferAppend(ab, E.row.chars, len);
 		}
 		
 		aBufferAppend(ab, "\x1b[K", 3);
@@ -310,7 +325,7 @@ int readKey() {
 
 		if (seq[0] == '[') {
 			if (seq[1] >= '0' && seq[1] <= '9') {
-
+				
 				if (read(STDIN_FILENO, &seq[2], 1) != 1) {
 					return '\x1b';
 				}
@@ -326,12 +341,14 @@ int readKey() {
 						case '8': return END_KEY;
 					}
 				} else {
-					case 'A': return ARROW_UP;
-					case 'B': return ARROW_DOWN;
-					case 'C': return ARROW_RIGHT;
-					case 'D': return ARROW_LEFT;
-					case 'H': return HOME_KEY;
-					case 'F': return END_KEY;
+					switch (seq[1]) {
+						case 'A': return ARROW_UP;
+						case 'B': return ARROW_DOWN;
+						case 'C': return ARROW_RIGHT;
+						case 'D': return ARROW_LEFT;
+						case 'H': return HOME_KEY;
+						case 'F': return END_KEY;
+					}
 				}
 			}
 		} else if (seq[0] == 'O') {
@@ -385,17 +402,17 @@ void processReadKey() {
       		{
         	int times = E.screenrows;
         	while (times--)
-          		editorMoveCursor(c == PAGE_UP ? ARROW_UP : ARROW_DOWN);
+          		moveCursor(c == PAGE_UP ? ARROW_UP : ARROW_DOWN);
       		}
       		break;
 
 		// Home Page
-		case HOME_PAGE:
+		case HOME_KEY:
 			E.cx = 0;
 			break;
 
 		// End Page
-		case END_PAGE:
+		case END_KEY:
 			E.cx = E.screencols-1;
 			break;
 			

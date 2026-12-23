@@ -929,6 +929,7 @@ typedef struct erow {
 	char *chars;
 } erow;
 ```
+- `size` : Indica la dimensione della stringa di testo in byte, salrvirà nel momento in cui bisognerà passare 
 
 Inoltre definiamo una di queste strutture nella nostra struct globale delle configurazioni del terminale:
 ``` c
