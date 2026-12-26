@@ -79,19 +79,25 @@ La funzione introdotta è la `tcgetattr()` della libreria `termios.h`. Segue la 
 ``` c
 int tcgetattr(int fd, struct termios *termios_p);
 ```
-- int `fd`: Si tratt adel `file descriptor`, 
+- int `fd`: Si tratta del `file descriptor`, si tratta di un numero intero non negativo che il sistema operatiovo assegna ad un processo per identificare una risorsa di I/O. Esiste una tabella per ciascun tipo di processo, quelli che riguardano noi sono principalmnete:
+	- `STDIN`: value `0` (input standard, spesso la tastiera)
+	- `STDOUT`: value `1` (output standard, spesso il terminale)   
+	- `STDERR`: value `2` (errore standard)
+- struct `termios_p`: struttura dove verranno slavati i parametri del terminale
+- return `int`: restituisce l'esito dell'azione:
+	- `0`: nesun errore
+	- `-1`: errore
 
+Questa funzione permette di copiare la configurazione di parametri del `file descriptor` in una struct termios. Nel nostro caso vediamo che come file descriptor, abbiamo passato una costante dell'header POSIX, che ha come valore `1`, quindi il terminale. Ora abbiamo un "backup" dei parametri di default.
 
-Questa permette di copiare la configurazione di default del terminale, composta da diversi flag, relativa allo standard input `STDIN_FILENO`, nella struct termios definita a livello globale. Ora abbiamo un "backup" della situazione di partenza.
-
-### What is the function `exit()`
-La funzione `exit()` fa parte della seguente libreria:
+### Cosa fa la funzione `exit()`
+Parlare di questa funzione ci permette di parlare anche della funzione `atexit()`. La funzione `exit()` fa parte della seguente libreria:
 
 ``` c
 #include <stdlib.h>
 ```
 
-Questa interrompe l'esecuzione del programma in qualsiasi punto del programma in cui esso si trovi. La firma è la seguente:
+La funzione interrompe l'esecuzione del programma in qualsiasi punto del programma in cui esso si trovi. La firma è la seguente:
 
 ``` c
 void exit(int status);
@@ -107,7 +113,7 @@ Va specificato che la funzione `exit()` non conclude l'esecuzione del programma 
 - **Chiude tutti gli stream di file aperti**
 - **Rimuove i file temporanei**: rimozione di tutti i file creati con la funzione `tmpfile()`.
 
-### What is the function `atexit()`
+### Cosa fa la funzione `atexit()`
 Anche `atexit()` fa parte di `<stdlib.h>`. Serve a registrare una funzione che verrà eseguita automaticamente quando il programma termina, sia con `exit()` sia con il `return` del `main`:
 
 ``` c
@@ -116,35 +122,25 @@ int atexit(void (*function)(void));
 
 Accetta un puntatore a una funzione che non prende parametri e non restituisce nulla, come `disableRawMode`. Se vengono registrate più funzioni, sono eseguite in ordine inverso rispetto alla registrazione. Grazie a questa chiamata non dobbiamo ricordarci di disattivare la raw mode in ogni punto in cui il programma può terminare: qualunque sia l'uscita, il terminale viene restituito all'utente così come lo avevamo trovato.
 
-### Error Handling
+### Cosa fa la funzione `die()`
 Il metodo `tcgetattr()` in caso di errore restituisce `-1`. Ho creato un metodo di utility `die()` che, una volta invocato, deve fare il refresh dello schermo e invocare la `exit(1)`.
 
 ``` c
-void refreshScreen() {
-    write(STDOUT_FILENO, "\x1b[2J", 4); // Invia la sequenza di escape ANSI (4 byte) per cancellare tutto il contenuto visibile dello schermo (terminale)
-    write(STDOUT_FILENO, "\x1b[H", 3);  // Invia la sequenza di escape ANSI (3 byte) per riposizionare il cursore in alto a sinistra (riga 1, colonna 1)
-}
-
+/*
+ * In caso di qualsiasi errore si chiama questa funzione
+ * esegue refresh dello screen e chiama la exit(1) cioè con errore, il programma viene interrotto
+ */
 void die(const char *s) {
-	refreshScreen();
-	perror(s);
-	exit(1);
-}
-```
-
-**Aggiornamento.** Più avanti `refreshScreen()` è diventata la funzione che ridisegna l'intero schermo (tilde, messaggio di benvenuto, cursore: vedi 3.9). Se `die()` continuasse a chiamarla, ridisegnerebbe l'editor proprio mentre il programma sta morendo, e il messaggio d'errore finirebbe in mezzo alle tilde. Per questo ora `die()` pulisce lo schermo da sola:
-
-``` c
-void die(const char *s) {
-	write(STDOUT_FILENO, "\x1b[2J", 4); // pulisce lo schermo
-	write(STDOUT_FILENO, "\x1b[H", 3);  // cursore in alto a sinistra
+	// Pulizia schermo e cursore a inizio schermo
+	write(STDOUT_FILENO, "\x1b[2J", 4);
+	write(STDOUT_FILENO, "\x1b[H", 3);
 
 	perror(s);
 	exit(1);
 }
 ```
 
-### What is the function `perror()`
+### Cosa fa la funzione `perror()`
 La funzione `perror()` fa parte di `<stdio.h>` e stampa un messaggio di errore leggibile:
 
 ``` c
@@ -153,27 +149,44 @@ void perror(const char *s);
 
 Quasi tutte le funzioni di sistema, quando falliscono, salvano un codice di errore in una variabile globale chiamata `errno` (definita in `<errno.h>`). `perror()` stampa la stringa `s`, seguita da `: ` e dalla descrizione testuale di quel codice. Ad esempio `die("tcgetattr")` può produrre:
 
-```
+``` bash
 tcgetattr: Inappropriate ioctl for device
 ```
 
 Questo errore compare, ad esempio, se lo standard input non è un terminale (come lanciando `./testo < file.txt`). Passare il nome della funzione che ha fallito rende immediato capire dove si è rotto qualcosa.
 
-### Terminal Configuration
-In realtà attivare la **Raw Mode** consiste nella manipolazione di tutti quei flag di configurazione presenti nella struct termios. Creiamo una struct partendo da quella globale:
+### Configurazione dei parametri del terminale
+In realtà attivare la **Raw Mode** consiste nella manipolazione di tutti quei parametri presenti nella struct termios. Creiamo una struct partendo da quella globale:
 
 ``` c
-struct termios raw = origin_raw;
+void enableRawMode() {
 
-raw.c_iflag &= ~(BRKINT | ICRNL | INPCK | ISTRIP | IXON);
-raw.c_oflag &= ~(OPOST);
-raw.c_cflag |= (CS8);
-raw.c_lflag &= ~(ECHO | ICANON | IEXTEN | ISIG);
-raw.c_cc[VMIN] = 0;
-raw.c_cc[VTIME] = 1;
+	// Get configurazione originale nella struct globale
+	if (tcgetattr(STDIN_FILENO, &E.origin_raw) == -1) {
+		die("tcgetattr");
+	}
+
+	// Salvataggio funzione atexit
+    atexit(disableRawMode);
+
+	// Attivazione della raw mode
+    struct termios raw = E.origin_raw;
+
+    raw.c_iflag &= ~(BRKINT | ICRNL | INPCK | ISTRIP | IXON);
+	raw.c_oflag &= ~(OPOST);
+	raw.c_cflag |= (CS8);
+	raw.c_lflag &= ~(ECHO | ICANON | IEXTEN | ISIG);
+	raw.c_cc[VMIN] = 0;
+	raw.c_cc[VTIME] = 1;
+
+	// Set della nuova configurazone su struct globale
+	if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == -1) {
+		die("tcsetattr");
+	}
+}
 ```
 
-### What do the flags mean
+### Significato di ciascun flag
 La struct `termios` raccoglie la configurazione in quattro campi principali, ognuno dei quali è una **bitmask**: un intero in cui ogni bit accende o spegne una funzionalità. Le due operazioni usate sono:
 
 - `campo &= ~(FLAG_A | FLAG_B)`: `|` unisce i flag in una sola maschera, `~` la inverte, e l'`&` **spegne** solo quei bit lasciando intatti tutti gli altri.
@@ -200,8 +213,16 @@ L'array `c_cc` (*control characters*) contiene invece dei valori numerici:
 
 Insieme, questi due valori fanno sì che il programma non resti bloccato per sempre in attesa di un tasto. Il loro effetto torna fondamentale nella lettura delle frecce (vedi 3.11).
 
-### What is the function `tcsetattr()`
-Abbiamo bisogno ora di applicare questo set di flag, dunque questa configurazione, al terminale. La funzione `tcsetattr()` della libreria `termios.h` fa proprio questo:
+### Cosa fa la funzione `tcsetattr()`
+``` c
+int tcsetattr(int fd, int optional_actions, const struct termios *termios_p);
+```
+- int fd
+- int optional_actions
+- const struct termios *termios_p
+
+
+Abbiamo bisogno ora di applicare questo set di flag al terminale. La funzione `tcsetattr()` della libreria `termios.h` fa proprio questo:
 
 ``` c
 if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == -1) {
