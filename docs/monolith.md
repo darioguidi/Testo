@@ -1,12 +1,16 @@
-# 1 Project Introduction
-La realizzazione di questo paper risulta per me fondamentale: serve tanto a me quanto a chiunque altro sarà interessato a comprendere le logiche che vi sono dietro a Testo e a chi mai vorrà contribuire a portare avanti il progetto. Quello che segue rappresenta per me il primo documento di testo tecnico, nonché la prima volta che un mio progetto risulta avere un documento così profondo. Il nome che ho affidato a questo file è decisamente azzeccato: più che un semplice documento tecnico, rappresenta la traccia del mio passaggio.
+# 1 Introduzione al progetto
+La realizzazione di questo paper risulta per me fondamentale: serve tanto a me quanto a chiunque altro sarà interessato a comprendere le logiche che vi sono dietro a Testo e a chi mai vorrà contribuire a portare avanti il progetto. Quello che segue rappresenta per me il primo documento di testo tecnico, nonché la prima volta che un mio progetto risulta avere un documento di questo tipo. Il nome che ho affidato a questo file è decisamente azzeccato: più che un semplice documento tecnico, rappresenta la traccia del mio passaggio e di un reale ragionamento umano dietro a quanto verrà poi utilizzato.
 
-## 1.1 What is Testo?
+## 1.1 Cos'è Testo?
 Prima ancora di addentrarci nelle logiche da implementare e nei temi da scoprire durante lo sviluppo, credo sia altrettanto fondamentale definire a parole quello che voglio che diventi **Testo**.
 
-Da cosa nasce l'idea di **Testo**? In parole povere desideravo realizzare qualcosa di mio, essendo veramente stanco di consumare solo quello che mi veniva propinato. In particolare desideravo realizzare qualcosa di funzionale: tutti i progetti precedenti avevano come unico scopo la mia personale soddisfazione, mentre questo comprenderebbe un reale, seppur ormai replicato e superato, fine.
+Da cosa nasce l'idea di **Testo**? Desideravo realizzare qualcosa di mio, essendo veramente stanco di consumare solo quello che mi veniva propinato. In particolare desideravo realizzare qualcosa di funzionale: tutti i progetti precedenti avevano come unico scopo la mia personale soddisfazione, mentre questo comprenderebbe un reale, seppur ormai replicato e superato, fine.
 
-# 2 Requirements
+Testo vuole essere anche un ancora e un punto di riferimento per tutte le persone interessate come me a scrivere "ancora a mano" il codice. Ad entrare personalmente nel processo creativo.
+
+Testo risulta essere anche una forma d'arte: io credo che scrivere codice in generale sia quanto di più vicino abbiamo per poter rappresentare i nostri pensieri sotto forma di arte, più di quanto abbiano fatto alcuni romanzi. Per me non vi è differenza in realtà tra le due cose.
+
+# 2 Requisiti
 Testo è scritto in C e utilizza solamente la libreria standard e le API POSIX: non ha dipendenze esterne da installare. Servono però alcune condizioni:
 
 - **Un sistema Unix-like** (Linux, macOS oppure WSL su Windows). Librerie come `<termios.h>`, `<unistd.h>` e `<sys/ioctl.h>` esistono solo sui sistemi POSIX. Compilando direttamente da Windows (ad esempio da PowerShell con MinGW) si ottiene l'errore `fatal error: termios.h: No such file or directory`.
@@ -23,11 +27,11 @@ make
 
 Il `Makefile` compila con i flag `-Wall -Wextra -pedantic -std=c99`: i primi tre attivano quasi tutti i warning del compilatore, l'ultimo fissa lo standard del linguaggio a C99.
 
-# 3 Development
-## 3.1 Why Enter the Raw Mode
-Il primo tema che mi sono ritrovato a studiare durante lo sviluppo è quello inerente alle modalità presenti nel terminale. Dobbiamo quindi affrontare il primo elefante in questo negozio di porcellana, ovvero comprendere cosa sia la **Raw Mode**.
+# 3 Sviluppo
+## 3.1 Perchè abbiamo bisogno di entrare in "Raw Mode"?
+Il primo tema che mi sono ritrovato ad approfondire durante lo sviluppo è quello inerente alle varie modalità mediante cui il terminale può interagire. Dobbiamo quindi affrontare il primo elefante in questo negozio altrettanto grande di porcellana, ovvero: cosìè la **Raw Mode**?
 
-Per riuscire in questo, trovo molto utile impegnarmi a comprendere *tutte* le modalità descrivibili in terminale. Parliamo dunque della **Cooked Mode** e della **Raw Mode**.
+Parliamo dunque della **Cooked Mode** e della **Raw Mode**.
 
 Normalmente tra la keyboard ed il PC è presente un componente del kernel chiamato **Line Discipline**. Esso trattiene tutti gli input forniti da keyboard, presenti come byte, in un buffer e permette una serie di cose: in particolare mostra a schermo i byte nel loro corrispettivo *char*, permette di spostarsi avanti e indietro con le freccette e di cancellare con *backspace* questi byte dal buffer.
 
@@ -39,8 +43,8 @@ D'altra parte la **Raw Mode** si comporta in modo del tutto differente. Innanzit
 
 Ora che si è capito esattamente cosa sia la Raw Mode possiamo rispondere alla domanda posta come titolo. Dobbiamo necessariamente entrare in questa modalità proprio per simulare il comportamento di un normale text editor: abbiamo bisogno di una lettura immediata dei char di input e non di attendere un dato input per la lettura del terminale.
 
-## 3.2 How to Enter the Raw Mode
-Come possiamo replicare questa modalità? Prima ancora di capire il come, illustro gli strumenti che abbiamo a disposizione per manipolare il terminale. I primi strumenti arrivano dalla libreria:
+### Come entrare in "Raw Mode"
+Come possiamo replicare questa modalità? Prima ancora di capire il come, ecco gli strumenti che abbiamo a disposizione:
 
 ``` c
 #include <termios.h>
@@ -52,23 +56,33 @@ Questa libreria fornisce in particolare una `struct` che permette di manipolare 
 struct termios origin_raw;
 ```
 
-Il ragionamento è semplice: definire le logiche di attivazione e disattivazione della **Raw Mode**. Per fare questo abbiamo definito due metodi: `enableRawMode` e `disableRawMode`.
+Il ragionamento è semplice: ci servono le logiche di attivazione e disattivazione della **Raw Mode**. Per fare questo creiamo due funzioni: `enableRawMode` e `disableRawMode`.
 
-### Enable Raw Mode
-Il metodo `enableRawMode` utilizza un metodo proveniente da un'altra libreria:
+#### Attivare la "Raw Mode"
+La funzione `enableRawMode` utilizza un metodo proveniente dalla medesima libreria:
 
 ``` c
 void enableRawMode() {
+
 	if (tcgetattr(STDIN_FILENO, &origin_raw) == -1) {
 		die("tcgetattr");
 	}
+
 	atexit(disableRawMode);
-	...
+	
+	// etc ...
 }
 ```
 
-### What is the function `tcgetattr()`
-Il metodo introdotto è `tcgetattr()` della libreria `termios.h`. Questo permette di copiare la configurazione di default del terminale, composta da diversi flag, relativa allo standard input `STDIN_FILENO`, nella struct termios definita a livello globale. Ora abbiamo un "backup" della situazione di partenza.
+#### Cosa fa la funzione `tcgetattr()`
+La funzione introdotta è la `tcgetattr()` della libreria `termios.h`. Segue la firma della funzione:
+``` c
+int tcgetattr(int fd, struct termios *termios_p);
+```
+- int `fd`: Si tratt adel `file descriptor`, 
+
+
+Questa permette di copiare la configurazione di default del terminale, composta da diversi flag, relativa allo standard input `STDIN_FILENO`, nella struct termios definita a livello globale. Ora abbiamo un "backup" della situazione di partenza.
 
 ### What is the function `exit()`
 La funzione `exit()` fa parte della seguente libreria:
