@@ -15,12 +15,4 @@ Avaible Keys:
 CTRL+Q : Quit
 ```
 
-Formattazione del testo:
-```
-**grassetto**
-*corsivo*
-`codice`
-> quote (a inizio riga)
-```
-
 Testo è stato scritto da Dario Guidi e viene rilasciato sotto Licenza MIT. 
